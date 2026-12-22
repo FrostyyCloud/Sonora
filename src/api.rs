@@ -1,5 +1,5 @@
 // Rotas locais da API (porte do server/index.js). YouTube Music, letras e downloads vêm depois.
-use crate::{downloads, extra, lyrics, mobile, more};
+use crate::{downloads, extra, lyrics, mobile, more, playlists};
 use crate::store::*;
 use axum::{
     body::Body,
@@ -673,6 +673,10 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/smart/preview", post(more::smart_preview))
         .route("/api/smart/{id}", get(more::smart_get).put(more::smart_update).delete(more::smart_delete))
         .route("/api/import/spotify", post(more::spotify_start))
+        .route("/api/playlists/search", get(playlists::search))
+        .route("/api/spotify/{id}", get(playlists::spotify_open))
+        .route("/api/spotify-resolve", get(playlists::spotify_resolve))
+        .route("/api/spotify-find", post(playlists::spotify_find))
         .route("/api/spotify-link", get(more::spotify_link))
         .route("/api/import/{id}", get(more::spotify_status))
         .route("/api/my-playlists/{id}/share", get(more::share_get))

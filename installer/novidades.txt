@@ -1,5 +1,6 @@
 ﻿Versão 5.5
 - Letra palavra por palavra com tempo real, em 5 estilos
+- Busca de playlists muito maior: comunidade, YouTube e Spotify
 - Página Personalizar
 - Playlist do Spotify por link, sem Premium
 - Pastas, fixar, ordenar e tirar repetidas

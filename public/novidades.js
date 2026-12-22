@@ -5,6 +5,7 @@ const VERSION = '5.5';
 const NEW = [
   ['Letra por palavra', 'Quando a fonte traz o tempo de cada palavra, ela acende na hora em que é cantada. Quando não traz, a tela avisa que o tempo é estimado.', 'Ver os estilos', '#/personalizar?t=letra'],
   ['Página Personalizar', 'Temas, cores, letra, barra do player, formas, ordem do Início e o que aparece na tela. Dá para salvar seus temas e mandar para alguém.', 'Personalizar', '#/personalizar'],
+  ['Busca de playlists muito maior', 'Agora aparecem as playlists da comunidade, as do YouTube e as do Spotify, com botão para mostrar mais.', 'Buscar playlists', '#/search?q=pagode&type=playlist'],
   ['Trazer playlist do Spotify pelo link', 'Cole o link de uma playlist pública. Não precisa de conta nem de Premium.', 'Abrir as playlists', '#/library'],
   ['Playlists com pasta e ordem', 'Pastas, fixar no topo, procurar, ordenar, tirar repetidas e um tema para cada playlist. Clique com o botão direito em uma playlist ao lado.', 'Abrir as playlists', '#/library'],
   ['Manter baixada', 'Ligue em uma playlist e as músicas novas dela baixam sozinhas. A tela Baixadas mostra o espaço usado e o que sumiu do PC.', 'Ver as baixadas', '#/downloads'],

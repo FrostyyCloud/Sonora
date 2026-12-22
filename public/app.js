@@ -6,6 +6,7 @@ import { mountLyrics, LYRIC_STYLES, lyricStyle } from './lyric-styles.js';
 import { initPersonalizar } from './personalizar.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
 import { initNovidades } from './novidades.js';
+import { initBuscaPlaylists } from './busca-playlists.js';
 const $ = (s, el = document) => el.querySelector(s);
 // Rodando na janela própria do Sonora (e não num navegador)? Ajusta a barra de cima para a barra de título nova.
 const IN_SHELL = !!window.sonoraShell?.isShell;
@@ -106,7 +107,7 @@ const ICON = {
 
 const loading = () => (view.innerHTML = '<div class="loading"><div class="spinner"></div></div>');
 const showError = (e) => (view.innerHTML = `<div class="error-box">Não deu certo: ${esc(e.message || e)}</div>`);
-const kindLabel = { song: 'Música', album: 'Álbum', playlist: 'Playlist', artist: 'Artista' };
+const kindLabel = { song: 'Música', album: 'Álbum', playlist: 'Playlist', artist: 'Artista', spotify: 'Playlist do Spotify' };
 
 // ---------- favoritas e downloads ----------
 let favorites = new Map();
@@ -359,8 +360,15 @@ async function renderSearch(_, params) {
     location.replace(`#/${r.kind}/${r.id}`);
     return;
   }
+  // Link do Spotify: playlist, álbum, música, artista ou perfil.
+  if (/^(https?:\/\/open\.spotify\.com\/|spotify:)/i.test(q.trim())) { loading(); await PLS.openLink(q.trim()); return; }
   const types = [['all', 'Tudo'], ['song', 'Músicas'], ['album', 'Álbuns'], ['artist', 'Artistas'], ['playlist', 'Playlists']];
   const seg = `<div class="segmented">${types.map(([k, l]) => `<a class="${k === type ? 'active' : ''}" href="#/search?q=${encodeURIComponent(q)}&type=${k}">${l}</a>`).join('')}</div>`;
+  if (type === 'playlist') {
+    view.innerHTML = `<div><h1 class="page-title">${esc(q)}</h1>${seg}<div id="pls"></div></div>`;
+    await PLS.render($('#pls'), q, params.get('src') || '');
+    return;
+  }
   loading();
   const data = await api(`/search?q=${encodeURIComponent(q)}&type=${type}`);
   const ctx = `Busca “${q}”`;
@@ -383,6 +391,7 @@ async function renderSearch(_, params) {
   }
   if (!data.sections.length) html += '<div class="empty">Nada encontrado.</div>';
   view.innerHTML = html + '</div>';
+  if (type === 'all') PLS.extra(view.firstElementChild, q);
 }
 
 function heroHTML({ kind, d, lk, extraMeta = '', item = null }) {
@@ -518,6 +527,7 @@ const allPlaylists = () => [...myPlaylists.map((p) => ({ ...p, src: 'minhas' }))
 
 // ---------- playlists próprias ----------
 let myPlaylists = [];
+let PLS = null; // busca-playlists.js, ligado no fim do arquivo
 let BIB = null; // biblioteca.js, ligado no fim do arquivo
 async function loadMyPlaylists() {
   try { myPlaylists = await api('/my-playlists'); } catch { myPlaylists = []; }
@@ -2008,6 +2018,7 @@ document.addEventListener('click', async (e) => {
     e.stopPropagation();
     const it = registry.get(x.dataset.playKey);
     if (it.kind === 'song') player.playList([it], 0, { radio: true, context: it.title });
+    else if (it.kind === 'spotify') PLS.playId(it.id).catch((er) => toast(er.message));
     else {
       const d = await api(`/${it.kind}/${encodeURIComponent(it.id)}`).catch((er) => toast(er.message));
       if (d?.tracks?.length) player.playList(d.tracks, 0, { context: d.title, closed: true });
@@ -2956,6 +2967,7 @@ const MOD = initModules({
 initComunidade({ api, view, $, esc, ICON, toast, store, routes, player, loading, loadMyPlaylists });
 const PERS = initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, presets: MOD.presets, player, applyArtworkColors });
 BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: MOD.presets, renderLibList, getPlaylists: allPlaylists, state: () => ({ downloaded, active: activeDownloads }), startDlPolling, refreshDownloads });
+PLS = initBuscaPlaylists({ api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists });
 initNovidades({ routes, view, esc, store, lyricDemo: PERS.lyricDemo, $ });
 // arrastar a borda da barra lateral muda a largura dela
 {

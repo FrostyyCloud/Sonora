@@ -216,3 +216,20 @@ body.idle :is(.fade-in, .modal, .ctx, .toast, .view .row > .card, .view .tracks 
 .hero { overflow: visible; }
 .hero .hero-bg { inset: -70px 0 -90px; transform: none; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); opacity: .85; pointer-events: none; }
 .hero .hero-bg::after { display: none; }
+/* ---------- busca de playlists ---------- */
+.pls-chips { margin: 10px 0 6px; }
+.pls-chips a { text-decoration: none; }
+.pls-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 22px 0 10px; }
+.pls-head h2 { margin: 0; }
+.pls-head p { margin: 2px 0 0; font-size: 13px; }
+.pls-head .btn { flex: none; }
+.pls-body .grid { margin-top: 18px; }
+.pls-more { display: flex; justify-content: center; padding: 26px 0 10px; }
+.card.spotify { cursor: pointer; }
+.sp-list { display: grid; gap: 2px; margin-top: 12px; }
+.sp-row { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 12px; padding: 8px 14px; border: 0; border-radius: var(--r); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.sp-row:hover, .sp-row:focus-visible { background: var(--surf-hover); }
+.sp-row .n, .sp-row .du { opacity: .6; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sp-row .tt { min-width: 0; display: grid; }
+.sp-row b, .sp-row i { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-style: normal; }
+.sp-row i { opacity: .65; font-weight: 400; font-size: 13px; }

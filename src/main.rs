@@ -7,6 +7,7 @@ mod helper;
 mod lyrics;
 mod mobile;
 mod more;
+mod playlists;
 mod store;
 mod yt;
 

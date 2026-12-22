@@ -121,7 +121,7 @@ fn all_smart(st: &State) -> Vec<Value> {
     v.extend(customs(st));
     v
 }
-fn norm(x: &str) -> String {
+pub fn norm(x: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     x.to_lowercase().nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect()
 }
@@ -385,7 +385,7 @@ fn score(want: &Value, got: &Value) -> i32 {
     if bad(&s(got, "title")) && !bad(&s(want, "title")) { sc -= 2 }
     sc
 }
-async fn find_track(st: &State, want: &Value) -> Option<Value> {
+pub async fn find_track(st: &State, want: &Value) -> Option<Value> {
     let q: String = format!("{} {}", s(want, "artist"), s(want, "title")).trim().chars().take(120).collect();
     if q.is_empty() { return None; }
     let items = songs_for(&st.root, &q).await;
@@ -413,15 +413,22 @@ fn spotify_parse(html: &str) -> Option<Value> {
         tracks.push(json!({ "title": s(e, "title"), "artist": ar.join(", "), "durationMs": e["duration"].as_f64().unwrap_or(0.0) }));
     }
     let name = if s(e, "name").is_empty() { s(e, "title") } else { s(e, "name") };
-    (!tracks.is_empty()).then(|| json!({ "name": name, "tracks": tracks }))
+    (!tracks.is_empty()).then(|| {
+        let img = e["visualIdentity"]["image"].as_array().and_then(|a| a.iter().max_by_key(|x| x["maxWidth"].as_i64())).map(|x| s(x, "url"))
+            .or_else(|| e["coverArt"]["sources"][0]["url"].as_str().map(String::from)).unwrap_or_default();
+        json!({ "name": name, "thumb": img, "owner": s(e, "subtitle"), "tracks": tracks })
+    })
 }
 pub async fn spotify_link(Query(q): Query<HashMap<String, String>>) -> R {
     let (kind, id) = spotify_ref(q.get("url").map(String::as_str).unwrap_or("")).ok_or_else(|| err("Esse link não é de playlist, álbum ou música do Spotify."))?;
     let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().map_err(|e| err(e.to_string()))?;
-    let r = c.get(format!("https://open.spotify.com/embed/{kind}/{id}")).header("User-Agent", "Mozilla/5.0").send().await.map_err(|_| err("Sem resposta do Spotify. Veja a internet e tente de novo."))?;
-    if !r.status().is_success() { return Err(err("O Spotify não abriu essa lista. Ela é pública?")); }
-    let html = r.text().await.map_err(|e| err(e.to_string()))?;
-    spotify_parse(&html).map(Json).ok_or_else(|| err("Não achei músicas nesse link. Confira se a playlist é pública."))
+    spotify_fetch(&c, &kind, &id).await.map(Json).map_err(ApiErr)
+}
+pub async fn spotify_fetch(c: &reqwest::Client, kind: &str, id: &str) -> Result<Value, String> {
+    let r = c.get(format!("https://open.spotify.com/embed/{kind}/{id}")).header("User-Agent", "Mozilla/5.0").send().await.map_err(|_| "Sem resposta do Spotify. Veja a internet e tente de novo.".to_string())?;
+    if !r.status().is_success() { return Err("O Spotify não abriu essa lista. Ela é pública?".into()); }
+    let html = r.text().await.map_err(|e| e.to_string())?;
+    spotify_parse(&html).ok_or_else(|| "Não achei músicas nesse link. Confira se a playlist é pública.".to_string())
 }
 #[cfg(test)]
 mod tests {

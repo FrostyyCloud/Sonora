@@ -96,7 +96,7 @@ fn resize(url: &str, size: u32) -> String {
 pub fn big(url: &str) -> String {
     resize(url, 1200)
 }
-fn thumb(v: &[Thumbnail], size: u32) -> String {
+pub fn thumb(v: &[Thumbnail], size: u32) -> String {
     v.iter().max_by_key(|t| t.width).map(|t| resize(&t.url, size)).unwrap_or_default()
 }
 fn artists(a: &[ArtistId]) -> Value {
@@ -117,7 +117,7 @@ fn album_item(a: &AlbumItem) -> Value {
 fn artist_item(a: &ArtistItem) -> Value {
     json!({ "kind": "artist", "id": a.id, "title": a.name, "artists": [], "thumb": thumb(&a.avatar, 544), "subtitle": "" })
 }
-fn playlist_item(p: &MusicPlaylistItem) -> Value {
+pub fn playlist_item(p: &MusicPlaylistItem) -> Value {
     json!({ "kind": "playlist", "id": p.id, "title": p.name, "artists": [], "thumb": thumb(&p.thumbnail, 544), "subtitle": "" })
 }
 fn item(m: &MusicItem) -> Option<Value> {
@@ -219,12 +219,29 @@ pub async fn playlist(root: &Path, id: &str) -> Result<Value, String> {
     let rp = init(root).await?;
     let id = id.strip_prefix("VL").unwrap_or(id);
     let qy = rp.query();
-    let mut p = qy.music_playlist(id).await.map_err(e)?;
+    let mut p = match qy.music_playlist(id).await {
+        Ok(p) => p,
+        Err(er) => return video_playlist(&qy, id).await.ok_or_else(|| e(er)),
+    };
     let _ = p.tracks.extend_limit(&qy, 600).await;
     Ok(json!({
         "kind": "playlist", "id": id, "title": p.name, "subtitle": "", "second": p.track_count.map(|n| format!("{n} músicas")).unwrap_or_default(),
         "description": p.description.map(|d| d.to_plaintext()).unwrap_or_default(), "thumb": thumb(&p.thumbnail, 800),
         "tracks": p.tracks.items.iter().map(track).collect::<Vec<_>>(),
+    }))
+}
+
+/// Playlist comum do YouTube que o YouTube Music não abre: lê pelo site normal.
+async fn video_playlist(qy: &rustypipe::client::RustyPipeQuery, id: &str) -> Option<Value> {
+    let mut p = qy.playlist(id).await.ok()?;
+    let _ = p.videos.extend_limit(qy, 600).await;
+    let tracks: Vec<Value> = p.videos.items.iter().filter(|v| !v.is_live && !v.is_upcoming).map(|v| json!({
+        "kind": "song", "id": v.id, "title": v.name, "thumb": thumb(&v.thumbnail, 544), "subtitle": "", "album": null, "duration": v.duration.unwrap_or(0),
+        "artists": v.channel.iter().map(|c| json!({ "name": c.name.trim_end_matches(" - Topic"), "id": c.id })).collect::<Vec<_>>(),
+    })).collect();
+    (!tracks.is_empty()).then(|| json!({
+        "kind": "playlist", "id": id, "title": p.name, "subtitle": p.channel.map(|c| c.name).unwrap_or_default(), "second": format!("{} músicas", p.video_count),
+        "description": p.description.map(|d| d.to_plaintext()).unwrap_or_default(), "thumb": thumb(&p.thumbnail, 800), "tracks": tracks,
     }))
 }
 
