@@ -75,7 +75,7 @@ pub async fn start(st: Arc<State>, main_port: u16) -> Result<(), String> {
             return Err(format!("Não consegui abrir a porta {}: {e}", lan_port(main_port)));
         }
     };
-    let app: Router = crate::api::router(st.clone()).layer(middleware::from_fn_with_state(st, guard));
+    let app: Router = crate::api::router(st.clone()).layer(tower_http::compression::CompressionLayer::new()).layer(middleware::from_fn_with_state(st, guard));
     tokio::spawn(async move {
         let _ = axum::serve(l, app).await;
     });

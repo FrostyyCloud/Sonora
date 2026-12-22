@@ -178,15 +178,13 @@ fn similar(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
 }
 async fn get_text(url: &str) -> Result<Option<String>, String> {
-    let c = reqwest::Client::builder().timeout(Duration::from_secs(9)).user_agent("Sonora/1.0 (player de musica pessoal)").build().map_err(|e| e.to_string())?;
-    let r = c.get(url).send().await.map_err(|e| e.to_string())?;
+    let r = crate::net::http().get(url).timeout(Duration::from_secs(9)).header("User-Agent", "Sonora/1.0 (player de musica pessoal)").send().await.map_err(|e| e.to_string())?;
     if r.status().as_u16() == 404 { return Ok(None); }
     if !r.status().is_success() { return Err(format!("HTTP {}", r.status().as_u16())); }
     r.text().await.map(Some).map_err(|e| e.to_string())
 }
 async fn get(url: &str, referer: Option<&str>) -> Result<Value, String> {
-    let c = reqwest::Client::builder().timeout(Duration::from_secs(7)).user_agent("Sonora/1.0 (player de musica pessoal)").build().map_err(|e| e.to_string())?;
-    let mut rq = c.get(url).header("Accept", "application/json");
+    let mut rq = crate::net::http().get(url).timeout(Duration::from_secs(7)).header("User-Agent", "Sonora/1.0 (player de musica pessoal)").header("Accept", "application/json");
     if let Some(r) = referer { rq = rq.header("Referer", r); }
     let r = rq.send().await.map_err(|e| e.to_string())?;
     if !r.status().is_success() { return Err(format!("HTTP {}", r.status().as_u16())); }

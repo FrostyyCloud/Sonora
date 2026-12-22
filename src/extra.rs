@@ -320,13 +320,14 @@ pub async fn account_cookie(Json(b): Json<Value>) -> R {
     if !cookie.contains("SAPISID=") && !cookie.contains("__Secure-3PAPISID=") {
         return Err(ApiErr("Esse texto não parece o cookie do YouTube Music (falta SAPISID).".into()));
     }
-    let info = crate::helper::post("/auth/cookie", &json!({ "cookie": cookie })).await.map_err(ApiErr)?;
-    if info["loggedIn"] != true {
-        let _ = crate::helper::get("/auth/logout").await;
-        return Err(ApiErr("O YouTube não aceitou esse cookie. Copie de novo com a conta aberta em music.youtube.com.".into()));
-    }
+    use_cookie(&cookie).await.map(Json).map_err(ApiErr)
+}
+/// Entra com o cookie. Se o YouTube não aceitar, o login que já existia continua valendo.
+pub async fn use_cookie(cookie: &str) -> Result<Value, String> {
+    let info = crate::helper::post("/auth/cookie", &json!({ "cookie": cookie })).await?;
+    if info["loggedIn"] != true { return Err("O YouTube não aceitou esse login. Tente de novo.".into()); }
     crate::yt::clear_cache();
-    Ok(Json(info))
+    Ok(info)
 }
 pub async fn account_logout() -> R {
     crate::helper::get("/auth/logout").await.map_err(ApiErr)?;

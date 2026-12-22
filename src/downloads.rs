@@ -25,12 +25,22 @@ fn jobs<T>(f: impl FnOnce(&mut HashMap<String, Job>) -> T) -> T {
     f(JOBS.lock().unwrap().get_or_insert_with(HashMap::new))
 }
 /// Tudo o que já foi baixado, mesmo que o arquivo tenha sumido: assim dá para baixar de novo.
-fn manifest(st: &State) -> serde_json::Map<String, Value> {
-    read_json(&st.dir.join("downloads.json"), json!({})).as_object().cloned().unwrap_or_default()
+/// Fica na memória e só relê se o arquivo mudar: antes relia tudo do disco a cada música.
+pub fn manifest(st: &State) -> Arc<Manifest> {
+    let file = st.dir.join("downloads.json");
+    let at = fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let mut g = CACHE.lock().unwrap();
+    if let Some((f, t, m)) = g.as_ref() { if *f == file && *t == at { return m.clone(); } }
+    let m = Arc::new(read_json(&file, json!({})).as_object().cloned().unwrap_or_default());
+    *g = Some((file, at, m.clone()));
+    m
 }
+type Manifest = serde_json::Map<String, Value>;
+static CACHE: Mutex<Option<(std::path::PathBuf, Option<std::time::SystemTime>, Arc<Manifest>)>> = Mutex::new(None);
 fn on_disk(d: &Value) -> bool { fs::metadata(s(d, "file")).is_ok() }
 fn save_manifest(st: &State, m: &serde_json::Map<String, Value>) {
     write_json(&st.dir.join("downloads.json"), &Value::Object(m.clone()), true);
+    *CACHE.lock().unwrap() = None;
 }
 pub fn local_file(st: &State, id: &str) -> Option<Value> {
     manifest(st).get(id).filter(|d| on_disk(d)).cloned()
@@ -43,7 +53,7 @@ fn safe(x: &str) -> String {
 }
 
 pub async fn list(St(st): S) -> R {
-    let mut all: Vec<Value> = manifest(&st).into_values().collect();
+    let mut all: Vec<Value> = manifest(&st).values().cloned().collect();
     all.sort_by_key(|d| -d["at"].as_i64().unwrap_or(0));
     let (mut done, missing): (Vec<Value>, Vec<Value>) = all.into_iter().partition(on_disk);
     for d in &mut done { d["size"] = json!(fs::metadata(s(d, "file")).map(|m| m.len()).unwrap_or(0)); }
@@ -91,7 +101,7 @@ fn cancelled(id: &str) -> bool {
 
 pub async fn remove(St(st): S, P(id): P<String>, Query(q): Query<HashMap<String, String>>) -> R {
     let _g = MAN.lock().unwrap();
-    let mut m = manifest(&st);
+    let mut m = (*manifest(&st)).clone();
     let Some(d) = m.remove(&id) else { return Ok(Json(json!({ "ok": false }))) };
     if q.get("file").map_or(false, |f| f == "1") { let _ = fs::remove_file(s(&d, "file")); }
     save_manifest(&st, &m);
@@ -149,7 +159,7 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
     let raw = tmp.join(format!("{id}.src"));
 
     // 1) áudio, em pedaços (o YouTube limita pedidos grandes)
-    let client = reqwest::Client::new();
+    let client = crate::net::http();
     let mut src = None;
     'attempt: for attempt in 0..2 {
         let s_ = crate::yt::audio_source(&st.root, id).await?;
@@ -253,7 +263,7 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
 
     {
         let _g = MAN.lock().unwrap();
-        let mut m = manifest(st);
+        let mut m = (*manifest(st)).clone();
         m.insert(id.to_string(), json!({
             "id": id, "title": title, "artist": artist, "artists": t["artists"], "album": t["album"], "thumb": t["thumb"],
             "duration": t["duration"], "file": file.to_string_lossy(), "format": ext,

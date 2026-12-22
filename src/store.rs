@@ -18,7 +18,11 @@ pub fn read_json(p: &Path, d: Value) -> Value {
 pub fn write_json(p: &Path, v: &Value, pretty: bool) {
     let s = if pretty { serde_json::to_string_pretty(v) } else { serde_json::to_string(v) };
     if let Ok(s) = s {
-        let _ = fs::write(p, s);
+        let tmp = p.with_extension("json.tmp");
+        if fs::write(&tmp, &s).and_then(|_| fs::rename(&tmp, p)).is_err() {
+            let _ = fs::write(p, s);
+            let _ = fs::remove_file(&tmp);
+        }
     }
 }
 
@@ -59,7 +63,7 @@ fn default_cfg() -> Value {
     let music = dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music"))).unwrap_or_default().join("Sonora");
     json!({
         "downloadDir": music.to_string_lossy(), "format": "original", "embedLyrics": true, "closeToTray": false,
-        "gameMode": true, "logDetail": true, "logActions": true, "autoUpdate": true, "updateUrl": "",
+        "gameMode": true, "logDetail": true, "logActions": true, "autoUpdate": true,
         "lastUpdateCheck": 0, "saveLrc": true,
         "lyricsProviders": { "lrclib": true, "netease": true, "youtube": true, "lyricsovh": true },
         "lyricsDelay": 0, "volume": 0.8, "normalize": true, "crossfade": 0

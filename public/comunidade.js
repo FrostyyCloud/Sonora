@@ -85,10 +85,8 @@ export function initComunidade(c) {
       if (j?.name !== 'Sonora Comunidade') throw 0;
     } catch { return toast('Esse endereço não parece ser um servidor da Comunidade do Sonora.'); }
     store.set('comUrl', v); store.set('comToken', '');
-    // o mesmo servidor passa a ser o canal de atualizações (pode ser trocado em Configurações → Atualizações)
-    try { window.__cfg = await api('/config', { method: 'POST', body: { updateUrl: v + '/atualizacao.json', autoUpdate: true } }); } catch {}
     log('Conectou ao servidor da Comunidade');
-    toast('Conectado! Atualizações pela nuvem ativadas.');
+    toast('Conectado à Comunidade!');
     routes.comunidade();
   }
 

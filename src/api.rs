@@ -1,5 +1,5 @@
 // Rotas locais da API (porte do server/index.js). YouTube Music, letras e downloads vêm depois.
-use crate::{downloads, extra, lyrics, mobile, more, playlists};
+use crate::{atualizar, blur, contas, downloads, extra, lyrics, mobile, more, playlists};
 use crate::store::*;
 use axum::{
     body::Body,
@@ -95,7 +95,7 @@ async fn get_config(St(st): S) -> R {
     ok(st.public_cfg())
 }
 async fn post_config(St(st): S, Json(b): Json<Value>) -> R {
-    const OK: [&str; 15] = ["downloadDir", "format", "embedLyrics", "closeToTray", "gameMode", "logDetail", "logActions", "autoUpdate", "updateUrl", "saveLrc", "lyricsProviders", "lyricsDelay", "volume", "normalize", "crossfade"];
+    const OK: [&str; 14] = ["downloadDir", "format", "embedLyrics", "closeToTray", "gameMode", "logDetail", "logActions", "autoUpdate", "saveLrc", "lyricsProviders", "lyricsDelay", "volume", "normalize", "crossfade"];
     let patch: Map<String, Value> = body_obj(&b).into_iter().filter(|(k, _)| OK.contains(&k.as_str())).collect();
     st.save_cfg(&patch);
     ok(st.public_cfg())
@@ -511,7 +511,7 @@ async fn yt_source(St(st): S, P(id): P<String>) -> R {
     let s = crate::yt::audio_source(&st.root, &id).await.map_err(ApiErr)?;
     ok(json!({
         "local": false, "codec": s.codec, "bitrate": s.bitrate, "itag": s.itag, "loudnessDb": s.loudness_db,
-        "mime": s.mime, "client": "rust", "channels": s.channels, "size": s.size,
+        "sampleRate": s.rate, "mime": s.mime, "client": "rust", "channels": s.channels, "size": s.size,
     }))
 }
 async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response {
@@ -529,7 +529,7 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
         let start: u64 = a.parse().unwrap_or(0);
         let mut end: u64 = b.parse().unwrap_or(start + 4 * 1024 * 1024 - 1);
         if src.size > 0 { end = end.min(src.size - 1).min(start + 4 * 1024 * 1024 - 1); }
-        let client = reqwest::Client::new();
+        let client = crate::net::http();
         let up = match client.get(&src.url).header("User-Agent", &src.ua).header("Range", format!("bytes={start}-{end}")).send().await {
             Ok(u) => u,
             Err(_) if attempt == 0 => { crate::yt::forget(&id); continue; }
@@ -552,28 +552,33 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
     }
     StatusCode::BAD_GATEWAY.into_response()
 }
-async fn yt_img(St(st): S, Query(q): Q) -> Response {
-    let u = qs(&q, "u");
-    let host_ok = u.strip_prefix("https://").and_then(|r| r.split('/').next()).map_or(false, |h| ["googleusercontent.com", "ytimg.com", "ggpht.com"].iter().any(|d| h == *d || h.ends_with(&format!(".{d}"))));
-    if !host_ok { return StatusCode::BAD_REQUEST.into_response(); }
-    let cache = img_cache_path(&st.root, &u);
-    let answer = |b: Vec<u8>| {
-        let t = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
-        ([(header::CONTENT_TYPE, t), (header::CACHE_CONTROL, "max-age=86400")], b).into_response()
-    };
-    if let Ok(r) = reqwest::get(&u).await {
+const IMG_HOSTS: [&str; 5] = ["googleusercontent.com", "ytimg.com", "ggpht.com", "scdn.co", "spotifycdn.com"];
+/// Bytes de uma capa: da internet (e guarda) ou da cópia no disco. Endereços do próprio app também valem.
+pub async fn image_bytes(st: &State, u: &str) -> Option<Vec<u8>> {
+    if u.starts_with("/api/") {
+        if u.starts_with("/api/blur") || u.contains("..") { return None; }
+        let r = crate::net::http().get(format!("http://127.0.0.1:{}{u}", crate::port())).timeout(std::time::Duration::from_secs(8)).send().await.ok()?;
+        return if r.status().is_success() { r.bytes().await.ok().map(|b| b.to_vec()) } else { None };
+    }
+    let host = u.strip_prefix("https://").and_then(|r| r.split('/').next())?;
+    if !IMG_HOSTS.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) { return None; }
+    let cache = img_cache_path(&st.root, u);
+    if let Ok(r) = crate::net::http().get(u).timeout(std::time::Duration::from_secs(12)).send().await {
         if r.status().is_success() {
             if let Ok(b) = r.bytes().await {
                 let _ = fs::write(&cache, &b);
-                return answer(b.to_vec());
+                return Some(b.to_vec());
             }
         }
     }
-    // sem internet (ou servidor recusou): usa a cópia guardada
-    match fs::read(&cache) {
-        Ok(b) => answer(b),
-        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
-    }
+    fs::read(&cache).ok() // sem internet (ou servidor recusou): usa a cópia guardada
+}
+async fn yt_img(St(st): S, Query(q): Q) -> Response {
+    let u = qs(&q, "u");
+    if u.starts_with('/') { return StatusCode::BAD_REQUEST.into_response(); }
+    let Some(b) = image_bytes(&st, &u).await else { return StatusCode::BAD_GATEWAY.into_response() };
+    let t = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
+    ([(header::CONTENT_TYPE, t), (header::CACHE_CONTROL, "max-age=86400")], b).into_response()
 }
 
 /// A chave ignora o tamanho pedido (=w544-h544, =s120): uma cópia serve para todos.
@@ -587,16 +592,21 @@ pub fn img_cache_path(root: &std::path::Path, url: &str) -> std::path::PathBuf {
     dir.join(h)
 }
 // ---------- arquivos da interface ----------
-async fn static_files(uri: Uri) -> Response {
+async fn static_files(uri: Uri, rq: HeaderMap) -> Response {
     let mut path = uri.path().trim_start_matches('/').to_string();
     if path.is_empty() { path = "index.html".into(); }
     match Assets::get(&path) {
         Some(f) => {
+            // com etiqueta, a janela reaproveita o que já leu (e o código já compilado) em vez de baixar tudo a cada abertura
+            let tag = format!("\"{}\"", f.metadata.sha256_hash().iter().take(8).map(|b| format!("{b:02x}")).collect::<String>());
+            if rq.get(header::IF_NONE_MATCH).map_or(false, |v| v.as_bytes() == tag.as_bytes()) { return StatusCode::NOT_MODIFIED.into_response(); }
             let mime = mime_guess::from_path(&path).first_or_octet_stream();
             let mut h = HeaderMap::new();
+            h.insert(header::ETAG, tag.parse().unwrap());
             h.insert(header::CONTENT_TYPE, mime.as_ref().parse().unwrap());
             h.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
-            (h, Body::from(f.data.into_owned())).into_response()
+            let body = match f.data { std::borrow::Cow::Borrowed(b) => Body::from(b), std::borrow::Cow::Owned(v) => Body::from(v) };
+            (h, body).into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -635,6 +645,11 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/backup", get(extra::backup_get).post(extra::backup_post))
         .route("/api/account", get(extra::account_info))
         .route("/api/account/cookie", post(extra::account_cookie))
+        .route("/api/account/youtube/open", post(contas::youtube_open))
+        .route("/api/account/youtube/status", get(contas::youtube_status))
+        .route("/api/account/spotify", get(contas::spotify_get).post(contas::spotify_set).delete(contas::spotify_off))
+        .route("/api/account/spotify/playlists", post(contas::spotify_add))
+        .route("/api/account/spotify/playlists/{id}", delete(contas::spotify_remove))
         .route("/api/account/logout", post(extra::account_logout))
         .route("/api/account/google/start", post(extra::google_start))
         .route("/api/account/google/status", get(extra::google_status))
@@ -673,6 +688,7 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/smart/preview", post(more::smart_preview))
         .route("/api/smart/{id}", get(more::smart_get).put(more::smart_update).delete(more::smart_delete))
         .route("/api/import/spotify", post(more::spotify_start))
+        .route("/api/blur", get(blur::get))
         .route("/api/playlists/search", get(playlists::search))
         .route("/api/spotify/{id}", get(playlists::spotify_open))
         .route("/api/spotify-resolve", get(playlists::spotify_resolve))
@@ -681,13 +697,12 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/import/{id}", get(more::spotify_status))
         .route("/api/my-playlists/{id}/share", get(more::share_get))
         .route("/api/my-playlists-import", post(more::share_import))
-        .route("/api/update", get(more::update_get))
-        .route("/api/update/check", post(more::update_check))
-        .route("/api/update/download", post(more::update_unavailable))
-        .route("/api/update/install", post(more::update_unavailable))
+        .route("/api/update", get(atualizar::get))
+        .route("/api/update/check", post(atualizar::check))
+        .route("/api/update/download", post(atualizar::fetch))
+        .route("/api/update/install", post(atualizar::install))
         .route("/api/{*rest}", axum::routing::any(api_missing))
         .fallback(static_files)
         .layer(axum::extract::DefaultBodyLimit::max(40 * 4 * 1024 * 1024))
-        .layer(tower_http::compression::CompressionLayer::new())
         .with_state(st)
 }

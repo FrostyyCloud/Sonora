@@ -3,7 +3,6 @@ import vm from 'node:vm';
 import { Innertube, Platform, UniversalCache } from 'youtubei.js';
 import { loadConfig, state, persist } from './config.js';
 import { nodeFetch } from './nodefetch.js';
-import { logError } from './logger.js';
 
 // A biblioteca precisa de um avaliador de JS para decifrar as URLs de áudio.
 // Rodamos o script do player num contexto isolado do Node (vm), com timeout.
@@ -30,10 +29,10 @@ export async function getYT() {
 }
 
 // O login do Google (OAuth) só vale para o cliente TV: nos outros o YouTube responde 400.
-// Por isso o áudio usa uma sessão sem login (com cookie, a própria sessão logada serve).
+// Por isso o áudio usa uma sessão sem login (a conta só entra para o som de 256 kbps e músicas que pedem login).
 let anon = null;
 function getPlayYT() {
-  if (loadConfig().cookie || !state.creds) return getYT();
+  if (!state.cookie && !state.creds) return getYT();
   anon ??= Innertube.create({ lang: 'pt', location: 'BR', cache: new UniversalCache(false), generate_session_locally: false, fetch: nodeFetch })
     .catch((e) => { anon = null; throw e; });
   return anon;
@@ -42,7 +41,6 @@ function getPlayYT() {
 /** Recria a sessão (ex.: depois de conectar/desconectar a conta). */
 export async function resetYT() {
   yt = null;
-  urlCache.clear();
   return getYT();
 }
 
@@ -370,9 +368,9 @@ export async function accountInfo() {
   try {
     const info = await yt.account.getInfo();
     const c = info.contents?.contents?.[0] ?? info.contents;
-    return { loggedIn: true, name: txt(c?.account_name), photo: c?.account_photo?.[0]?.url ?? '' };
+    return { loggedIn: true, mode: state.cookie ? 'janela' : 'codigo', name: txt(c?.account_name), photo: c?.account_photo?.[0]?.url ?? '' };
   } catch {
-    return { loggedIn: true, name: 'Conta conectada' };
+    return { loggedIn: true, mode: state.cookie ? 'janela' : 'codigo', name: state.cookie ? '' : 'Conta conectada' };
   }
 }
 
@@ -407,77 +405,24 @@ export async function resolveLink(raw) {
 
 // ---------- áudio ----------
 
-const urlCache = new Map(); // videoId -> { url, mime, bitrate, itag, expires, ... }
-const AUDIO_CLIENTS = ['VISIONOS', 'ANDROID_VR', 'TV_SIMPLY', 'IOS'];
-
-/**
- * Descobre a URL de áudio de melhor qualidade de uma faixa.
- * Prefere o maior bitrate (com Premium, o YouTube Music libera AAC 256 kbps).
- */
-const inflight = new Map();
-export function audioSource(videoId, { probe = false } = {}) {
-  const cached = urlCache.get(videoId);
-  if (cached && cached.expires > Date.now() + 60_000) return Promise.resolve(cached);
-  // Várias partes do app pedem a mesma faixa ao mesmo tempo (tocar + info + pré-carga): uma busca só serve todas.
-  let p = inflight.get(videoId);
-  if (!p) { p = resolveAudio(videoId, probe).finally(() => inflight.delete(videoId)); inflight.set(videoId, p); }
-  return p;
+/** Lista os arquivos de som de uma música, com o link pronto. Quem escolhe e testa é o Rust (src/yt.rs). */
+export async function formats(videoId, client) {
+  // YTMUSIC e TV usam a conta da pessoa; os outros vão sem login.
+  const own = client === 'YTMUSIC' ? !!state.cookie : client === 'TV' ? !!state.creds : null;
+  if (own === false) throw new Error('Sem conta conectada');
+  const yt = own ? await getYT() : await getPlayYT();
+  const info = await yt.getBasicInfo(videoId, { client });
+  const status = info.playability_status?.status;
+  if (status && status !== 'OK') throw new Error(info.playability_status?.reason || 'Faixa indisponível');
+  const audios = (info.streaming_data?.adaptive_formats ?? []).filter((f) => f.has_audio && !f.has_video);
+  const list = await Promise.all(audios.map(async (f) => ({
+    url: await f.decipher(yt.session.player).catch(() => null), itag: f.itag, mime: f.mime_type,
+    bitrate: f.average_bitrate ?? f.bitrate ?? 0, size: Number(f.content_length || 0),
+    sampleRate: Number(f.audio_sample_rate || 0), channels: f.audio_channels ?? 2, loudnessDb: f.loudness_db ?? null,
+    drc: !!f.is_drc, dub: !!(f.is_dubbed || f.is_auto_dubbed || f.is_descriptive || f.is_secondary),
+  })));
+  return { formats: list };
 }
-
-async function resolveAudio(videoId, probe) {
-  const yt = await getPlayYT();
-  // Vários clientes do YouTube exigem um "PO token" e cortam o áudio depois do
-  // primeiro pedaço. Testamos os clientes em ordem e ficamos com o primeiro
-  // cujo arquivo dá para baixar inteiro.
-  let info, f, url, lastErr, usedClient;
-  for (const client of AUDIO_CLIENTS) {
-    try {
-      info = await yt.getBasicInfo(videoId, { client });
-      const status = info.playability_status?.status;
-      if (status && status !== 'OK') throw new Error(info.playability_status?.reason || 'Faixa indisponível');
-      const audios = (info.streaming_data?.adaptive_formats ?? []).filter((x) => x.has_audio && !x.has_video);
-      if (!audios.length) throw new Error('Nenhum formato de áudio disponível');
-      audios.sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-      f = audios[0];
-      url = await f.decipher(yt.session.player);
-      // O cliente VISIONOS é o que sabemos que libera a faixa inteira: pula o teste extra (economiza uma ida e volta).
-      // Se a música falhar mesmo assim, a nova tentativa testa de verdade.
-      if (probe || client !== AUDIO_CLIENTS[0]) {
-        const size = Number(f.content_length || 0);
-        const probeAt = size > 2_000_000 ? 1_500_000 : 0;
-        const r = await fetch(url, { headers: { Range: `bytes=${probeAt}-${probeAt + 1023}` } });
-        await r.arrayBuffer().catch(() => {});
-        if (r.status !== 206 && r.status !== 200) throw new Error(`cliente ${client} bloqueado (HTTP ${r.status})`);
-      }
-      usedClient = client;
-      break;
-    } catch (e) {
-      lastErr = e;
-      url = null;
-    }
-  }
-  if (!url) { logError('audio', lastErr ?? new Error('Não foi possível obter o áudio'), { id: videoId }); throw lastErr ?? new Error('Não foi possível obter o áudio'); }
-  const expireParam = Number(new URL(url).searchParams.get('expire') || 0) * 1000;
-  const b = info.basic_info;
-  const src = {
-    url,
-    client: usedClient,
-    sampleRate: Number(f.audio_sample_rate || 0),
-    channels: f.audio_channels ?? 2,
-    itag: f.itag,
-    mime: f.mime_type,
-    codec: /opus/.test(f.mime_type) ? 'Opus' : /mp4a/.test(f.mime_type) ? 'AAC' : f.mime_type,
-    bitrate: Math.round((f.average_bitrate ?? f.bitrate ?? 0) / 1000),
-    size: Number(f.content_length || 0),
-    loudnessDb: f.loudness_db ?? null,
-    expires: expireParam || Date.now() + 5 * 3600_000,
-    meta: { title: b?.title ?? '', artist: b?.author?.replace(/ - Topic$/, '') ?? '', duration: b?.duration ?? 0, thumb: bestThumb(b, 1200) },
-  };
-  urlCache.set(videoId, src);
-  return src;
-}
-
-export function forgetSource(videoId) { urlCache.delete(videoId); }
 
 // ---------- login com o Google (código de dispositivo) ----------
 let pending = { state: 'idle' };
@@ -503,8 +448,13 @@ export async function googleStart() {
 }
 
 export async function setCookie(cookie) {
-  state.cookie = cookie; state.creds = cookie ? null : state.creds; persist();
-  return resetYT();
+  const before = { creds: state.creds, cookie: state.cookie };
+  state.cookie = cookie; state.creds = null;
+  const info = await resetYT().then(accountInfo).catch(() => ({}));
+  if (info.loggedIn && info.name) { persist(); return info; }
+  Object.assign(state, before); // login recusado: volta ao que estava
+  await resetYT();
+  return { loggedIn: false };
 }
 export async function logout() {
   state.creds = null; state.cookie = ''; persist(); pending = { state: 'idle' };

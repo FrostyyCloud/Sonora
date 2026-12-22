@@ -1,18 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod atualizar;
+mod blur;
+mod contas;
 mod downloads;
 mod extra;
 mod helper;
 mod lyrics;
 mod mobile;
 mod more;
+mod net;
 mod playlists;
 mod store;
 mod yt;
 
 use std::sync::Arc;
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub fn port() -> u16 {
     std::env::var("SONORA_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(47823)
@@ -20,12 +24,15 @@ pub fn port() -> u16 {
 
 fn main() {
     let st = Arc::new(store::State::load());
+    if atualizar::on_start(&st) { return; }
     helper::start(port(), &st.dir);
     let listener = std::net::TcpListener::bind(("127.0.0.1", port())).expect("porta ocupada");
     listener.set_nonblocking(true).unwrap();
 
     // servidor local (axum) em outra thread
     let warm = st.clone();
+    let upd = st.clone();
+    let closing = st.clone();
     let lan = st.clone();
     let lan_covers = st.clone();
     let app = api::router(st);
@@ -40,14 +47,17 @@ fn main() {
             if mobile::enabled(&lan) {
                 if let Err(e) = mobile::start(lan, port()).await { eprintln!("{e}"); }
             }
+            tokio::spawn(atualizar::watch(upd));
             let covers = lan_covers;
             tokio::spawn(async move {
-                for d in store::read_json(&covers.dir.join("downloads.json"), serde_json::json!([])).as_array().cloned().unwrap_or_default() {
-                    let url = store::s(&d, "thumb");
+                // espera a abertura terminar: guardar capas não tem pressa
+                tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+                for d in downloads::manifest(&covers).values() {
+                    let url = store::s(d, "thumb");
                     if !url.starts_with("https://") { continue; }
                     let path = api::img_cache_path(&covers.root, &url);
                     if path.exists() { continue; }
-                    if let Ok(r) = reqwest::get(&url).await {
+                    if let Ok(r) = net::http().get(&url).timeout(std::time::Duration::from_secs(20)).send().await {
                         if r.status().is_success() { if let Ok(b) = r.bytes().await { let _ = std::fs::write(path, &b); } }
                     } else { break; }
                 }
@@ -59,6 +69,7 @@ fn main() {
 
     tauri::Builder::default()
         .setup(|app| {
+            let _ = contas::APP.set(app.handle().clone());
             let url: tauri::Url = format!("http://127.0.0.1:{}/", port()).parse().unwrap();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Sonora")
@@ -66,6 +77,12 @@ fn main() {
                 .min_inner_size(900.0, 600.0)
                 .build()?;
             Ok(())
+        })
+        .on_window_event(move |w, e| {
+            if w.label() == "main" && matches!(e, tauri::WindowEvent::Destroyed) {
+                atualizar::on_close(&closing);
+                w.app_handle().exit(0); // a janela de login não segura o app aberto
+            }
         })
         .run(tauri::generate_context!())
         .expect("erro ao abrir o Sonora");

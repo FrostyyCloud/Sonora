@@ -15,11 +15,7 @@ http.createServer(async (req, res) => {
   try {
     let m;
     if (u.pathname === '/ping') return send(res, 200, { ok: true });
-    if ((m = /^\/source\/([\w-]{6,20})$/.exec(u.pathname))) {
-      const s = await yt.audioSource(m[1], { probe: u.searchParams.get('probe') === '1' });
-      return send(res, 200, s);
-    }
-    if ((m = /^\/forget\/([\w-]+)$/.exec(u.pathname))) { yt.forgetSource(m[1]); return send(res, 200, { ok: true }); }
+    if ((m = /^\/formats\/([\w-]{6,20})$/.exec(u.pathname))) return send(res, 200, await yt.formats(m[1], u.searchParams.get('client') || 'VISIONOS'));
     if (u.pathname === '/account') return send(res, 200, await yt.accountInfo());
     if ((m = /^\/playlist\/([\w-]+)$/.exec(u.pathname))) return send(res, 200, await yt.accountPlaylist(m[1]));
     if ((m = /^\/playlist\/([\w-]+)\/(add|remove)\/([\w-]+)$/.exec(u.pathname)) && req.method === 'POST') return send(res, 200, await yt.editPlaylist(m[1], m[3], m[2] === 'remove'));
@@ -29,8 +25,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/auth/google/status') return send(res, 200, yt.googleStatus());
     if (u.pathname === '/auth/cookie') {
       const { cookie } = await body(req);
-      await yt.setCookie(String(cookie || ''));
-      return send(res, 200, await yt.accountInfo());
+      return send(res, 200, await yt.setCookie(String(cookie || '')));
     }
     if (u.pathname === '/auth/logout') { await yt.logout(); return send(res, 200, { ok: true }); }
     send(res, 404, { error: 'rota desconhecida' });

@@ -1,12 +1,13 @@
 ﻿# Instalador do Sonora (Team77 Devs · OverTakers · Cruzx7)
 # Janela simples: escolhe a pasta, instala, cria atalhos e abre o app.
-# Parâmetros -Silent/-Dir/-NoLaunch/-NoShortcuts/-NoRegister existem para testes sem janela.
+# Parâmetros -Silent/-Dir/-NoLaunch/-NoShortcuts/-NoRegister servem para testes e para a atualização automática.
 param(
   [switch]$Silent,
   [string]$Dir = '',
   [switch]$NoLaunch,
   [switch]$NoShortcuts,
-  [switch]$NoRegister
+  [switch]$NoRegister,
+  [switch]$Aviso   # atualização automática: mostra só uma janelinha de progresso
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -15,7 +16,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $zip = Join-Path $here 'Sonora.zip'
-$version = '5.5.0'
+$version = '@VERSAO@'
 $defaultDir = Join-Path $env:LOCALAPPDATA 'Programs\Sonora'
 $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sonora'
 
@@ -52,7 +53,11 @@ function Install-Sonora($target, $desktop, $startMenu, [scriptblock]$progress) {
   if (-not (Test-Path $zip)) { throw 'O pacote do Sonora não foi encontrado dentro do instalador.' }
   & $progress 2 'Fechando o Sonora, se estiver aberto…'
   Stop-Sonora
-  if (Test-Path $target) { & $progress 4 'Removendo a versão anterior…'; try { Remove-Item $target -Recurse -Force -ErrorAction Stop } catch { throw "Não consegui atualizar a pasta $target. Feche o Sonora e tente de novo." } }
+  $target = [System.IO.Path]::GetFullPath($target).TrimEnd('\')
+  if ((Test-Path $target) -and -not (Test-Path (Join-Path $target 'Sonora.exe')) -and (Get-ChildItem $target -Force | Select-Object -First 1)) { throw 'Essa pasta já tem outros arquivos. Escolha uma pasta vazia.' }
+  # copia tudo para uma pasta ao lado e só troca no fim: se algo falhar no meio, a versão antiga continua inteira
+  $final = $target; $target = "$final.novo"; $old = "$final.antigo"
+  foreach ($d in $target, $old) { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
   New-Item -ItemType Directory -Force $target | Out-Null
 
   $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
@@ -70,6 +75,16 @@ function Install-Sonora($target, $desktop, $startMenu, [scriptblock]$progress) {
       if ($i % 60 -eq 0) { & $progress (6 + [int](84 * $i / $total)) "Copiando arquivos… ($i de $total)" }
     }
   } finally { $archive.Dispose() }
+
+  & $progress 90 'Trocando a versão…'
+  Stop-Sonora
+  for ($t = 1; ; $t++) {
+    try { if (Test-Path $final) { Move-Item $final $old -ErrorAction Stop }; break }
+    catch { if ($t -ge 10) { Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue; throw 'Não consegui trocar os arquivos. Feche o Sonora e tente de novo.' }; Start-Sleep -Milliseconds 700 }
+  }
+  try { Move-Item $target $final -ErrorAction Stop } catch { if (Test-Path $old) { Move-Item $old $final }; throw }
+  if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+  $target = $final
 
   & $progress 92 'Criando atalhos…'
   $exe = Join-Path $target 'Sonora.exe'
@@ -89,17 +104,31 @@ function Install-Sonora($target, $desktop, $startMenu, [scriptblock]$progress) {
       DisplayName = 'Sonora'; DisplayVersion = $version; Publisher = 'Team77 Devs'; InstallLocation = $target
       DisplayIcon = $icon; EstimatedSize = $size; NoModify = 1; NoRepair = 1
       UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $target 'uninstall.ps1')`""
-      URLInfoAbout = 'https://github.com/LuanRT/YouTube.js'
     }
     foreach ($k in $props.Keys) { Set-ItemProperty -Path $regKey -Name $k -Value $props[$k] }
+    if ('@SITE@') { Set-ItemProperty -Path $regKey -Name URLInfoAbout -Value '@SITE@' }
   }
   & $progress 100 'Pronto!'
 }
 
 # ---------------- modo sem janela (testes) ----------------
 if ($Silent) {
-  Install-Sonora $Dir (-not $NoShortcuts) (-not $NoShortcuts) { param($p, $m) Write-Host ("[{0,3}%] {1}" -f $p, $m) }
-  if (-not $NoLaunch) { Start-Process (Join-Path $Dir 'Sonora.exe') -WorkingDirectory $Dir }
+  $say = { param($p, $m) Write-Host ("[{0,3}%] {1}" -f $p, $m) }
+  if ($Aviso) {
+    $w = New-Object System.Windows.Forms.Form
+    $w.Text = 'Sonora'; $w.ClientSize = New-Object System.Drawing.Size(360, 92); $w.StartPosition = 'CenterScreen'; $w.FormBorderStyle = 'FixedDialog'; $w.ControlBox = $false
+    $w.BackColor = [System.Drawing.Color]::FromArgb(18, 18, 22); $w.ForeColor = [System.Drawing.Color]::White; $w.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $wl = New-Object System.Windows.Forms.Label; $wl.Text = "Atualizando para a versão $version…"; $wl.SetBounds(20, 18, 320, 24); $w.Controls.Add($wl)
+    $wb = New-Object System.Windows.Forms.ProgressBar; $wb.SetBounds(20, 54, 320, 10); $wb.Style = 'Continuous'; $w.Controls.Add($wb)
+    $w.Show(); $w.Refresh()
+    $say = { param($p, $m) $wb.Value = [Math]::Min(100, $p); [System.Windows.Forms.Application]::DoEvents() }
+  }
+  # dando certo ou não, o Sonora abre de novo: na falha, é a versão antiga
+  try { Install-Sonora $Dir (-not $NoShortcuts) (-not $NoShortcuts) $say }
+  finally {
+    if ($Aviso) { $w.Close() }
+    if (-not $NoLaunch -and (Test-Path (Join-Path $Dir 'Sonora.exe'))) { Start-Process (Join-Path $Dir 'Sonora.exe') -WorkingDirectory $Dir }
+  }
   return
 }
 
@@ -167,7 +196,7 @@ if (Test-Path $logo) {
 }
 
 $title = Lbl 'Instalar o Sonora (beta)' 215 28 400 40 20 $true
-$sub = Lbl 'Beta fechada para testes, liberada pelo Team OverTakers com apoio do Team77 Devs e do Cruzx7. Não distribua este instalador.' 215 72 400 44 10 $false $muted
+$sub = Lbl 'Beta fechada para testes, liberada pelo Team OverTakers com apoio do Team77 Devs e do Cruzx7.' 215 72 400 44 10 $false $muted
 if ($isUpdate) {
   $title.Text = 'Atualizar o Sonora'
   $oldTxt = if ($oldVer) { $oldVer } else { 'anterior' }

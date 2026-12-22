@@ -7,7 +7,7 @@ const SOURCES = [
   ['youtube', 'YouTube', 'De canais do YouTube'],
 ];
 
-export function initBuscaPlaylists({ api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists }) {
+export function initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists }) {
   const ask = (q, src, next = '') => api(`/playlists/search?q=${encodeURIComponent(q)}&src=${src}${next ? '&next=' + next : ''}`);
   const alive = (el) => document.body.contains(el);
   const url = (q, src) => `#/search?q=${encodeURIComponent(q)}&type=playlist${src ? '&src=' + src : ''}`;
@@ -111,7 +111,7 @@ export function initBuscaPlaylists({ api, view, $, esc, ICON, toast, routes, car
     loading();
     const d = await api('/spotify/' + encodeURIComponent(id));
     const min = Math.round(d.tracks.reduce((s, t) => s + (t.durationMs || 0), 0) / 60000);
-    view.innerHTML = `<div><div class="hero"><div class="hero-bg" style="background-image:url('${esc(d.thumb)}')"></div>${d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : ''}
+    view.innerHTML = `<div><div class="hero"><div class="hero-bg" style="background-image:url('${esc(soft(d.thumb, 3.5))}')"></div>${d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : ''}
         <div style="min-width:0"><div class="kind">Do Spotify</div><h1>${esc(d.name)}</h1><div class="meta">${esc([d.owner, `${d.tracks.length} músicas`, min ? min + ' min' : ''].filter(Boolean).join(' · '))}</div>
         <div class="desc">O som vem do YouTube Music. O Sonora acha cada música pelo nome e artista.${d.tracks.length >= 100 ? ' A página pública do Spotify mostra só as 100 primeiras.' : ''}</div></div></div>
       <div class="action-bar"><button class="round-btn big-play" id="sp-play" title="Tocar">${ICON.play}</button>

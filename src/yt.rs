@@ -16,8 +16,7 @@ async fn online() -> bool {
     if LAST_OK.lock().unwrap().map_or(false, |t| t.elapsed() < Duration::from_secs(30)) {
         return true;
     }
-    let c = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
-    let ok = c.head("https://music.youtube.com/").send().await.is_ok();
+    let ok = crate::net::http().head("https://music.youtube.com/").timeout(Duration::from_secs(5)).send().await.is_ok();
     if ok { *LAST_OK.lock().unwrap() = Some(Instant::now()); }
     ok
 }
@@ -48,6 +47,7 @@ pub fn clear_cache() {
     if let Some(p) = HOME_FILE.get() { let _ = std::fs::remove_file(p); }
     if let Some(m) = MEMO.lock().unwrap().as_mut() { m.clear(); }
     if let Some(m) = SRC.lock().unwrap().as_mut() { m.clear(); }
+    *NO_256.lock().unwrap() = None;
 }
 
 /// Guarda a resposta por um tempo: abrir de novo uma tela já vista é instantâneo.
@@ -294,76 +294,117 @@ pub async fn resolve_link(root: &Path, raw: &str) -> Result<Value, String> {
 #[derive(Clone)]
 pub struct Source {
     pub url: String, pub mime: String, pub codec: String, pub bitrate: u32, pub itag: u32, pub size: u64,
-    pub loudness_db: Option<f32>, pub channels: u8, pub ua: String, pub expires: Instant,
+    pub loudness_db: Option<f32>, pub channels: u8, pub rate: u32, pub ua: String, pub expires: Instant,
 }
 static SRC: Mutex<Option<HashMap<String, Source>>> = Mutex::new(None);
 
+/// Músicas que falharam: a próxima tentativa testa o arquivo antes de tocar.
+static SUSPECT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Uma busca por música de cada vez (tocar, info e pré-carga pedem juntos).
+static BUSY: Mutex<Option<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
+/// Conta sem o som de 256 kbps: só pergunta de novo depois desse tempo.
+static NO_256: Mutex<Option<Instant>> = Mutex::new(None);
+
 pub fn forget(id: &str) {
-    let hid = id.to_string();
-    tokio::spawn(async move { let _ = crate::helper::get(&format!("/forget/{hid}")).await; });
     if let Some(m) = SRC.lock().unwrap().as_mut() { m.remove(id); }
+    let mut l = SUSPECT.lock().unwrap();
+    if !l.iter().any(|x| x == id) { l.push(id.to_string()); }
 }
 
-const VR_UA: &str = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
-
-/// Cliente ANDROID_VR: entrega o áudio inteiro sem PO token nem cifra.
-async fn vr_source(id: &str) -> Result<Source, String> {
-    let body = json!({
-        "context": { "client": { "clientName": "ANDROID_VR", "clientVersion": "1.60.19", "deviceMake": "Oculus", "deviceModel": "Quest 3",
-            "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L", "hl": "pt", "gl": "BR" } },
-        "videoId": id, "contentCheckOk": true, "racyCheckOk": true,
-    });
-    let r = reqwest::Client::new().post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .header("User-Agent", VR_UA).header("X-YouTube-Client-Name", "28").header("X-YouTube-Client-Version", "1.60.19")
-        .json(&body).send().await.map_err(e)?;
-    let j: Value = r.json().await.map_err(e)?;
-    if j["playabilityStatus"]["status"] != "OK" {
-        return Err(j["playabilityStatus"]["reason"].as_str().unwrap_or("Faixa indisponível").to_string());
-    }
-    let best = j["streamingData"]["adaptiveFormats"].as_array().into_iter().flatten()
-        .filter(|f| f["mimeType"].as_str().map_or(false, |m| m.starts_with("audio/")) && f["url"].is_string())
-        .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0)).ok_or("Nenhum formato de áudio disponível")?;
-    let mime = best["mimeType"].as_str().unwrap_or("audio/mp4").to_string();
-    let codec = if mime.contains("opus") { "Opus" } else if mime.contains("mp4a") { "AAC" } else { "?" };
-    Ok(Source {
-        url: best["url"].as_str().unwrap().to_string(), codec: codec.into(), mime,
-        bitrate: (best["averageBitrate"].as_u64().or(best["bitrate"].as_u64()).unwrap_or(0) / 1000) as u32,
-        itag: best["itag"].as_u64().unwrap_or(0) as u32,
-        size: best["contentLength"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0),
-        loudness_db: best["loudnessDb"].as_f64().map(|x| x as f32), channels: best["audioChannels"].as_u64().unwrap_or(2) as u8,
-        ua: VR_UA.into(), expires: Instant::now() + Duration::from_secs(5 * 3600),
+/// Melhor arquivo da lista. Som original antes de dublagem, sem a versão achatada (DRC),
+/// e Opus vale mais que AAC no mesmo peso.
+fn best_audio(list: &[Value]) -> Option<&Value> {
+    list.iter().filter(|f| f["url"].is_string()).max_by_key(|f| {
+        let kbps = f["bitrate"].as_u64().unwrap_or(0);
+        let opus = f["mime"].as_str().unwrap_or("").contains("opus");
+        (f["dub"] != true, f["drc"] != true, if opus { kbps * 5 / 4 } else { kbps })
     })
+}
+/// Confere se o arquivo abre de verdade, também no meio (alguns só entregam o começo).
+async fn opens(url: &str, size: u64) -> bool {
+    let at = if size > 2_000_000 { 1_500_000 } else { 0 };
+    match crate::net::http().get(url).header("User-Agent", UA).header("Range", format!("bytes={at}-{}", at + 1023)).timeout(Duration::from_secs(10)).send().await {
+        Ok(r) => r.status().is_success(),
+        Err(_) => false,
+    }
+}
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+
+/// Pede a lista de arquivos ao helper e devolve o melhor. `hq`: só serve se for o de 256 kbps do Premium.
+async fn from_client(id: &str, client: &str, test: bool, hq: bool) -> Result<Source, String> {
+    let j = crate::helper::get(&format!("/formats/{id}?client={client}")).await?;
+    let list = j["formats"].as_array().cloned().unwrap_or_default();
+    let f = best_audio(&list).ok_or("Nenhum formato de áudio disponível")?;
+    let (url, itag, size) = (f["url"].as_str().unwrap_or("").to_string(), f["itag"].as_u64().unwrap_or(0) as u32, f["size"].as_u64().unwrap_or(0));
+    if hq && ![141, 774].contains(&itag) {
+        *NO_256.lock().unwrap() = Some(Instant::now() + Duration::from_secs(3600));
+        return Err("Conta sem o som de 256 kbps".into());
+    }
+    if test && !opens(&url, size).await { return Err(format!("O YouTube não liberou o arquivo ({client})")); }
+    let mime = f["mime"].as_str().unwrap_or("audio/mp4").to_string();
+    let until = tauri::Url::parse(&url).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "expire").and_then(|(_, v)| v.parse::<i64>().ok()));
+    let left = until.map_or(5 * 3600, |u| u - crate::store::now_ms() / 1000).max(120) as u64;
+    Ok(Source {
+        codec: if mime.contains("opus") { "Opus".into() } else if mime.contains("mp4a") { "AAC".into() } else { mime.clone() },
+        url, mime, itag, size, bitrate: (f["bitrate"].as_u64().unwrap_or(0) / 1000) as u32, rate: f["sampleRate"].as_u64().unwrap_or(0) as u32,
+        loudness_db: f["loudnessDb"].as_f64().map(|x| x as f32), channels: f["channels"].as_u64().unwrap_or(2) as u8,
+        ua: UA.into(), expires: Instant::now() + Duration::from_secs(left),
+    })
+}
+fn ready(id: &str) -> Option<Source> {
+    SRC.lock().unwrap().as_ref().and_then(|m| m.get(id)).filter(|s| s.expires > Instant::now() + Duration::from_secs(60)).cloned()
 }
 
 pub async fn audio_source(root: &Path, id: &str) -> Result<Source, String> {
-    if let Some(s) = SRC.lock().unwrap().as_ref().and_then(|m| m.get(id)) {
-        if s.expires > Instant::now() + Duration::from_secs(60) { return Ok(s.clone()); }
-    }
-    // 1º: helper Node (youtubei.js), que acompanha o YouTube de hoje e entrega o áudio inteiro
+    if let Some(s) = ready(id) { return Ok(s); }
+    let lock = BUSY.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_default().clone();
+    let r = {
+        let _g = lock.lock().await;
+        match ready(id) { Some(s) => Ok(s), None => find_audio(root, id).await }
+    };
+    if let Some(m) = BUSY.lock().unwrap().as_mut() { m.remove(id); }
+    let s = r?;
+    SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), s.clone());
+    Ok(s)
+}
+async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
+    let bad = { let mut l = SUSPECT.lock().unwrap(); let n = l.len(); l.retain(|x| x != id); l.len() != n };
     let mut why: Option<String> = None; // o motivo do 1º caminho é o que vale mostrar
-    match crate::helper::get(&format!("/source/{id}")).await {
-        Ok(j) if j["url"].is_string() => {
-            let left = (j["expires"].as_i64().unwrap_or(0) - crate::store::now_ms()) / 1000;
-            let s = Source {
-                url: j["url"].as_str().unwrap().into(), mime: j["mime"].as_str().unwrap_or("audio/mp4").into(), codec: j["codec"].as_str().unwrap_or("?").into(),
-                bitrate: j["bitrate"].as_u64().unwrap_or(0) as u32, itag: j["itag"].as_u64().unwrap_or(0) as u32, size: j["size"].as_u64().unwrap_or(0),
-                loudness_db: j["loudnessDb"].as_f64().map(|x| x as f32), channels: j["channels"].as_u64().unwrap_or(2) as u8,
-                ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)".into(), expires: Instant::now() + Duration::from_secs(left.max(120) as u64),
-            };
-            SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), s.clone());
-            return Ok(s);
+    // conta com Premium: 256 kbps
+    let try_hq = NO_256.lock().unwrap().map_or(true, |t| t < Instant::now());
+    if try_hq {
+        match from_client(id, "YTMUSIC", true, true).await { Ok(s) => return Ok(s), Err(m) => eprintln!("256 kbps: {m}") }
+    }
+    // sem conta; o primeiro costuma entregar a música inteira, então só é testado depois de uma falha.
+    // Por fim, a própria conta, para músicas que pedem login.
+    for (i, c) in ["VISIONOS", "ANDROID_VR", "TV_SIMPLY", "IOS", "YTMUSIC", "TV"].into_iter().enumerate() {
+        match from_client(id, c, bad || i > 0, false).await {
+            Ok(s) => return Ok(s),
+            Err(m) => { eprintln!("som {c}: {m}"); why.get_or_insert(m); }
         }
-        Ok(_) => {}
-        Err(m) => { eprintln!("helper/source: {m}"); why = Some(m); }
     }
     let rp = init(root).await?;
     let p = rp.query().player_from_clients(id, &[ClientType::Desktop, ClientType::DesktopMusic, ClientType::Mobile, ClientType::Tv, ClientType::Ios]).await.map_err(|x| why.unwrap_or_else(|| e(x)))?;
     let a = p.audio_streams.iter().max_by_key(|a| a.bitrate).ok_or("Nenhum formato de áudio disponível")?;
-    let src = Source {
-        url: a.url.clone(), mime: a.mime.clone(), codec: format!("{:?}", a.codec), bitrate: a.average_bitrate.max(a.bitrate) / 1000,
+    Ok(Source {
+        rate: 0, url: a.url.clone(), mime: a.mime.clone(), codec: format!("{:?}", a.codec), bitrate: a.average_bitrate.max(a.bitrate) / 1000,
         itag: a.itag, size: a.size, loudness_db: a.loudness_db, channels: a.channels.unwrap_or(2), ua: rp.query().user_agent(p.client_type).to_string(),
         expires: Instant::now() + Duration::from_secs(p.expires_in_seconds.max(120) as u64),
-    };
-    SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), src.clone());
-    Ok(src)
+    })
+}
+
+#[cfg(test)]
+mod som {
+    use super::*;
+    #[test]
+    fn escolhe_o_melhor() {
+        let f = |itag: u32, mime: &str, kbps: u64| json!({ "itag": itag, "mime": mime, "bitrate": kbps * 1000, "url": "u" });
+        let (aac, opus, hq) = (f(140, "audio/mp4; codecs=\"mp4a.40.2\"", 129), f(251, "audio/webm; codecs=\"opus\"", 118), f(141, "audio/mp4; codecs=\"mp4a.40.2\"", 256));
+        assert_eq!(best_audio(&[aac.clone(), opus.clone()]).unwrap()["itag"], 251);
+        assert_eq!(best_audio(&[opus.clone(), hq]).unwrap()["itag"], 141);
+        let (mut drc, mut dub) = (f(251, "audio/webm; codecs=\"opus\"", 160), f(251, "audio/webm; codecs=\"opus\"", 170));
+        drc["drc"] = json!(true); dub["dub"] = json!(true);
+        assert_eq!(best_audio(&[drc, dub, aac]).unwrap()["itag"], 140);
+        assert!(best_audio(&[]).is_none());
+    }
 }

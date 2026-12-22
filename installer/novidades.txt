@@ -1,6 +1,10 @@
 ﻿Versão 5.5
 - Letra palavra por palavra com tempo real, em 5 estilos
 - Busca de playlists muito maior: comunidade, YouTube e Spotify
+- Som mais limpo, 256 kbps com YouTube Premium
+- Login do YouTube Music por janela e perfil do Spotify
+- O Sonora agora se atualiza sozinho
+- Rolagem bem mais lisa, também com jogo aberto
 - Página Personalizar
 - Playlist do Spotify por link, sem Premium
 - Pastas, fixar, ordenar e tirar repetidas

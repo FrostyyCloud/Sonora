@@ -112,17 +112,13 @@ fn table() -> &'static HashMap<String, &'static str> {
 fn plain(x: &str) -> String {
     more::norm(x).chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
-fn http() -> &'static reqwest::Client {
-    static C: OnceLock<reqwest::Client> = OnceLock::new();
-    C.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(12)).user_agent("Mozilla/5.0").build().unwrap())
-}
-fn page_state(html: &str) -> Option<Value> {
+pub fn page_state(html: &str) -> Option<Value> {
     let a = html.split_once("id=\"initialState\"")?.1;
     let b = a.split_once('>')?.1.split_once('<')?.0;
     serde_json::from_slice(&base64::engine::general_purpose::STANDARD.decode(b.trim()).ok()?).ok()
 }
 /// Todas as playlists citadas na página, sem repetir.
-fn playlists_in(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Value>) {
+pub fn playlists_in(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Value>) {
     match v {
         Value::Object(o) => {
             if let Some(id) = o.get("uri").and_then(|u| u.as_str()).and_then(|u| u.strip_prefix("spotify:playlist:")) {
@@ -142,7 +138,7 @@ fn playlists_in(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Value>) {
 }
 async fn page_playlists(path: &str) -> Result<Vec<Value>, String> {
     let v = yt::cached(&format!("sp:{path}"), 21600, async {
-        let r = http().get(format!("https://open.spotify.com/{path}")).send().await.map_err(|_| "Sem resposta do Spotify.".to_string())?;
+        let r = crate::net::http().get(format!("https://open.spotify.com/{path}")).timeout(Duration::from_secs(12)).header("User-Agent", "Mozilla/5.0").send().await.map_err(|_| "Sem resposta do Spotify.".to_string())?;
         if !r.status().is_success() { return Err(format!("O Spotify não abriu essa página ({}).", r.status().as_u16())); }
         let st = page_state(&r.text().await.map_err(e)?).ok_or("Não entendi a página do Spotify.")?;
         let (mut seen, mut out) = (HashSet::new(), vec![]);
@@ -173,7 +169,7 @@ async fn spotify_search(st: &State, text: &str) -> Vec<Value> {
     out
 }
 /// Link colado na busca: diz o que abrir.
-fn link(url: &str) -> Option<(String, String)> {
+pub fn link(url: &str) -> Option<(String, String)> {
     let u = url.trim();
     let path = match u.strip_prefix("spotify:") { Some(r) => r.replace(':', "/"), None => u.split_once("open.spotify.com/")?.1.to_string() };
     let parts: Vec<&str> = path.split(['?', '#']).next()?.split('/').collect();
@@ -194,7 +190,7 @@ pub async fn spotify_resolve(Query(q): Q) -> R {
 pub async fn spotify_open(P(id): P<String>) -> R {
     let (kind, id) = id.split_once('-').map(|(k, i)| (k.to_string(), i.to_string())).unwrap_or(("playlist".into(), id.clone()));
     let (kind, id) = link(&format!("spotify:{kind}:{id}")).filter(|(k, _)| ["playlist", "album", "track"].contains(&k.as_str())).ok_or_else(|| ApiErr("Playlist do Spotify inválida.".into()))?;
-    yt::cached(&format!("spo:{kind}:{id}"), 1800, async { more::spotify_fetch(http(), &kind, &id).await }).await.map(Json).map_err(ApiErr)
+    yt::cached(&format!("spo:{kind}:{id}"), 1800, async { more::spotify_fetch(&kind, &id).await }).await.map(Json).map_err(ApiErr)
 }
 /// Acha no YouTube Music a música de uma linha do Spotify.
 pub async fn spotify_find(St(st): S, Json(b): Json<Value>) -> R {

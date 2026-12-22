@@ -35,18 +35,14 @@ pub fn start(main_port: u16, data_dir: &Path) {
     }
 }
 
-fn client(secs: u64) -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(secs)).build().unwrap()
-}
-
 pub async fn get(path: &str) -> Result<Value, String> {
-    call(client(60).get(format!("http://127.0.0.1:{}{path}", port()))).await
+    call(crate::net::http().get(format!("http://127.0.0.1:{}{path}", port()))).await
 }
 pub async fn post(path: &str, body: &Value) -> Result<Value, String> {
-    call(client(60).post(format!("http://127.0.0.1:{}{path}", port())).json(body)).await
+    call(crate::net::http().post(format!("http://127.0.0.1:{}{path}", port())).json(body)).await
 }
 async fn call(rq: reqwest::RequestBuilder) -> Result<Value, String> {
-    let r = rq.send().await.map_err(|e| format!("helper indisponível: {e}"))?;
+    let r = rq.timeout(Duration::from_secs(60)).send().await.map_err(|e| format!("helper indisponível: {e}"))?;
     let ok = r.status().is_success();
     let j: Value = r.json().await.map_err(|e| e.to_string())?;
     if ok { Ok(j) } else { Err(j["error"].as_str().unwrap_or("erro no helper").to_string()) }

@@ -46,7 +46,8 @@ export function initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, preset
       <div class="setting"><h3>Painéis</h3>
         <div class="choices">${surf.map(([k, l, s]) => `<button class="choice ${ui.surface === k ? 'sel' : ''}" data-surface="${k}"><div class="pv ${k}"><i></i></div><b>${l}</b><span>${s}</span></button>`).join('')}</div>
         ${sl('glass', 'Desfoque do vidro', 'Quanto o painel borra o que está atrás', 0, 100, 1, ui.glass, '%')}
-        ${sw('grain', 'Granulado no modo fosco', 'Textura sutil, como vidro jateado', ui.grain)}</div>`;
+        ${sw('grain', 'Granulado no modo fosco', 'Textura sutil, como vidro jateado', ui.grain)}
+        ${sw('autoPerf', 'Aliviar quando o PC estiver ocupado', 'Com um jogo aberto, tira brilho e transparência para rolar liso', ui.autoPerf)}</div>`;
     },
 
     letra: () => `

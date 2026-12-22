@@ -127,13 +127,10 @@ pub fn norm(x: &str) -> String {
 }
 
 fn known_rows(st: &State) -> Vec<Value> {
-    let done: HashSet<String> = read_json(&st.dir.join("downloads.json"), json!([]))
-        .as_array()
-        .map(|a| a.iter().map(|x| s(x, "id")).collect())
-        .unwrap_or_default();
+    let done = crate::downloads::manifest(st);
     let mut k = crate::extra::known(st);
     for t in k.iter_mut() {
-        let d = done.contains(&s(t, "id"));
+        let d = done.contains_key(&s(t, "id"));
         t["downloaded"] = json!(d);
     }
     k
@@ -385,11 +382,19 @@ fn score(want: &Value, got: &Value) -> i32 {
     if bad(&s(got, "title")) && !bad(&s(want, "title")) { sc -= 2 }
     sc
 }
+/// Diferença de duração em segundos (0 quando não dá para saber).
+fn off(want: &Value, got: &Value) -> i64 {
+    let (w, g) = (want["durationMs"].as_f64().unwrap_or(0.0) / 1000.0, got["duration"].as_f64().unwrap_or(0.0));
+    if w > 0.0 && g > 0.0 { (w - g).abs() as i64 } else { 0 }
+}
 pub async fn find_track(st: &State, want: &Value) -> Option<Value> {
     let q: String = format!("{} {}", s(want, "artist"), s(want, "title")).trim().chars().take(120).collect();
     if q.is_empty() { return None; }
     let items = songs_for(&st.root, &q).await;
-    items.into_iter().take(6).map(|i| (score(want, &i), i)).filter(|(sc, _)| *sc >= 3).max_by_key(|(sc, _)| *sc).map(|(_, i)| i)
+    let list: Vec<(i32, Value)> = items.into_iter().take(6).map(|i| (score(want, &i), i)).collect();
+    list.into_iter().filter(|(sc, _)| *sc >= 3)
+        // empate: a duração mais perto da original; depois, a que o YouTube Music mostrou antes
+        .rev().max_by_key(|(sc, i)| (*sc, -off(want, i))).map(|(_, i)| i)
 }
 /// Link público do Spotify: "playlist/ID", "album/ID" ou "track/ID" (aceita também spotify:playlist:ID).
 fn spotify_ref(url: &str) -> Option<(String, String)> {
@@ -421,11 +426,10 @@ fn spotify_parse(html: &str) -> Option<Value> {
 }
 pub async fn spotify_link(Query(q): Query<HashMap<String, String>>) -> R {
     let (kind, id) = spotify_ref(q.get("url").map(String::as_str).unwrap_or("")).ok_or_else(|| err("Esse link não é de playlist, álbum ou música do Spotify."))?;
-    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().map_err(|e| err(e.to_string()))?;
-    spotify_fetch(&c, &kind, &id).await.map(Json).map_err(ApiErr)
+    spotify_fetch(&kind, &id).await.map(Json).map_err(ApiErr)
 }
-pub async fn spotify_fetch(c: &reqwest::Client, kind: &str, id: &str) -> Result<Value, String> {
-    let r = c.get(format!("https://open.spotify.com/embed/{kind}/{id}")).header("User-Agent", "Mozilla/5.0").send().await.map_err(|_| "Sem resposta do Spotify. Veja a internet e tente de novo.".to_string())?;
+pub async fn spotify_fetch(kind: &str, id: &str) -> Result<Value, String> {
+    let r = crate::net::http().get(format!("https://open.spotify.com/embed/{kind}/{id}")).timeout(std::time::Duration::from_secs(12)).header("User-Agent", "Mozilla/5.0").send().await.map_err(|_| "Sem resposta do Spotify. Veja a internet e tente de novo.".to_string())?;
     if !r.status().is_success() { return Err("O Spotify não abriu essa lista. Ela é pública?".into()); }
     let html = r.text().await.map_err(|e| e.to_string())?;
     spotify_parse(&html).ok_or_else(|| "Não achei músicas nesse link. Confira se a playlist é pública.".to_string())
@@ -492,45 +496,3 @@ pub async fn spotify_status(P(id): P<String>) -> R {
     JOBS.lock().unwrap().as_ref().and_then(|m| m.get(&id).cloned()).map(Json).ok_or_else(|| err("Importação não encontrada (talvez já tenha sido concluída há muito tempo)."))
 }
 use futures::StreamExt;
-
-// ======================= atualização =======================
-static UPD: Mutex<Option<Value>> = Mutex::new(None);
-fn upd_state(st: &State) -> Value {
-    let mut v = UPD.lock().unwrap().clone().unwrap_or(json!({ "status": "ocioso", "available": null, "progress": 0, "error": null }));
-    let cfg = st.cfg.lock().unwrap().clone();
-    v["current"] = json!(env!("CARGO_PKG_VERSION"));
-    v["channel"] = json!("beta fechada");
-    v["canInstall"] = json!(false);
-    v["updateUrl"] = json!(s(&cfg, "updateUrl"));
-    v["autoUpdate"] = json!(cfg["autoUpdate"].as_bool().unwrap_or(false));
-    v
-}
-fn newer(a: &str, b: &str) -> bool {
-    let p = |x: &str| x.split('-').next().unwrap_or("").split('.').map(|n| n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
-    p(a) > p(b)
-}
-pub async fn update_get(St(st): S) -> R {
-    Ok(Json(upd_state(&st)))
-}
-pub async fn update_check(St(st): S) -> R {
-    let url = s(&st.cfg.lock().unwrap().clone(), "updateUrl");
-    let set = |v: Value| *UPD.lock().unwrap() = Some(v);
-    if url.trim().is_empty() {
-        set(json!({ "status": "sem-canal", "available": null, "progress": 0, "error": null }));
-        return Ok(Json(upd_state(&st)));
-    }
-    let r: Result<Value, String> = async {
-        if !url.starts_with("http") { return Err("Por enquanto só canais https:// funcionam na versão Rust.".to_string()); }
-        let t = reqwest::Client::new().get(&url).timeout(std::time::Duration::from_secs(12)).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
-        serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
-    }.await;
-    match r {
-        Ok(m) if newer(&s(&m, "version"), env!("CARGO_PKG_VERSION")) => set(json!({ "status": "disponivel", "available": { "version": m["version"], "notes": m["notes"], "date": m["date"], "size": m["size"] }, "progress": 0, "error": null })),
-        Ok(_) => set(json!({ "status": "atualizado", "available": null, "progress": 0, "error": null })),
-        Err(e) => set(json!({ "status": "erro", "available": null, "progress": 0, "error": e })),
-    }
-    Ok(Json(upd_state(&st)))
-}
-pub async fn update_unavailable() -> R {
-    Err(err("Baixar e instalar pelo app ainda não está disponível na versão Rust. Use o SonoraSetup.exe novo."))
-}

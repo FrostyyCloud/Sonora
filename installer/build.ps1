@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $proj = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # sonora-rs\
+$ver = [regex]::Match([IO.File]::ReadAllText((Join-Path $proj 'Cargo.toml')), '(?m)^version = "([\d.]+)"').Groups[1].Value
+$site = ([IO.File]::ReadAllText((Join-Path $proj 'installer\canal.txt'))).Trim() -replace '/releases/.*$', ''
+$novidades = [IO.File]::ReadAllText((Join-Path $proj 'installer\novidades.txt'), [Text.Encoding]::UTF8).Trim()
 $ico = Join-Path $proj 'icons\icon.ico'
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $proj 'target' }
 $exeRel = Join-Path $targetDir 'release\sonora.exe'
@@ -38,7 +41,7 @@ $zip = Join-Path $setup 'Sonora.zip'
 
 # ---------- IExpress ----------
 $utf8bom = New-Object System.Text.UTF8Encoding $true
-[IO.File]::WriteAllText((Join-Path $setup 'install.ps1'), [IO.File]::ReadAllText((Join-Path $proj 'installer\install.ps1'), [Text.Encoding]::UTF8), $utf8bom)
+[IO.File]::WriteAllText((Join-Path $setup 'install.ps1'), [IO.File]::ReadAllText((Join-Path $proj 'installer\install.ps1'), [Text.Encoding]::UTF8).Replace('@VERSAO@', $ver).Replace('@SITE@', $site), $utf8bom)
 Copy-Item $ico (Join-Path $setup 'sonora.ico')
 Copy-Item (Join-Path $proj 'icons\icon.png') (Join-Path $setup 'sonora.png')
 Copy-Item (Join-Path $proj 'public\credits\team77.png') $setup
@@ -109,7 +112,6 @@ if (-not (Test-Path $exe)) { throw "O IExpress não gerou o instalador (código 
 "instalador: $exe  ($([math]::Round((Get-Item $exe).Length / 1MB)) MB)"
 
 # manifesto da atualização automática
-$ver = '5.5.0'
-$manifest = [ordered]@{ version = $ver; file = 'SonoraSetup.exe'; size = (Get-Item $exe).Length; sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower(); date = (Get-Date -Format 'yyyy-MM-dd'); notes = 'Sonora 5.5: letra por palavra com 5 estilos, página Personalizar, playlists do Spotify por link, pastas e novo visual.' }
+$manifest = [ordered]@{ version = $ver; file = 'SonoraSetup.exe'; size = (Get-Item $exe).Length; sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower(); date = (Get-Date -Format 'yyyy-MM-dd'); notes = $novidades }
 [IO.File]::WriteAllText((Join-Path $out 'atualizacao.json'), ($manifest | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
 "manifesto: $(Join-Path $out 'atualizacao.json')"

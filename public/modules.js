@@ -506,7 +506,7 @@ export function initModules(c) {
   function updateBody(u) {
     const a = u.available;
     return `<div class="setting"><h3>Versão</h3>
-        <div class="sw-row"><div class="sw-text"><b>Sonora ${esc(u.current)}</b><span>${esc(u.channel)} · ${esc(updLabel[u.status] || u.status)}${u.checkedAt ? ' · verificado ' + fmtDate(u.checkedAt) : ''}</span></div>
+        <div class="sw-row"><div class="sw-text"><b>Sonora ${esc(u.current)}</b><span>${esc(updLabel[u.status] || u.status)}${u.checkedAt ? ' · verificado ' + fmtDate(u.checkedAt) : ''}</span></div>
         <div class="inline"><button class="btn" id="up-check" ${u.status === 'verificando' || u.status === 'baixando' ? 'disabled' : ''}>${ICON.retry} Verificar agora</button></div></div>
         ${u.error ? `<p class="err">${esc(u.error)}</p>` : ''}
         ${a ? `<div class="upd-card"><b>Versão ${esc(a.version)} ${a.date ? '· ' + esc(a.date) : ''} ${a.size ? '· ' + fmtBytes(a.size) : ''}</b><div class="upd-notes">${esc(a.notes || 'Sem notas.').replace(/\n/g, '<br>')}</div>
@@ -514,10 +514,9 @@ export function initModules(c) {
             : u.status === 'pronto' ? `<button class="btn primary" id="up-install" ${u.canInstall ? '' : 'disabled'}>Instalar e reiniciar</button>${u.canInstall ? '' : '<p class="mini-hint">A instalação automática só funciona no app instalado (Sonora.exe).</p>'}`
             : u.status === 'instalando' ? '<p>Instalando… o Sonora vai reabrir sozinho.</p>'
             : `<button class="btn primary" id="up-download">${ICON.dl} Baixar atualização</button>`}</div>` : ''}</div>
-      <div class="setting"><h3>Canal de atualização</h3><p>Endereço (https://…) ou pasta que tem o <code>atualizacao.json</code> e o instalador novo. O Team OverTakers publica esses dois arquivos a cada versão da beta.</p>
-        <div class="inline"><input id="up-url" value="${esc(u.updateUrl)}" placeholder="https://… ou C:\\pasta\\do\\canal" style="flex:1;min-width:260px"><button class="btn" id="up-save">Salvar</button></div>
-        ${sw('autoUpdate', 'Verificar sozinho ao abrir', 'No máximo a cada 6 horas. Nunca instala sem você clicar.', u.autoUpdate)}
-        <p class="mini-hint">Toda atualização é conferida pelo SHA-256 do <code>atualizacao.json</code> antes de instalar.</p></div>`;
+      <div class="setting"><h3>Atualização automática</h3>
+        ${sw('autoUpdate', 'Manter o Sonora atualizado', 'Baixa a versão nova por trás e instala quando você fecha ou abre o app. Suas playlists, contas e ajustes ficam.', u.autoUpdate)}
+        <p class="mini-hint">As versões vêm do GitHub do Sonora. Cada arquivo é conferido antes de instalar.</p></div>`;
   }
   async function renderUpdates(root) {
     const draw = async () => {
@@ -526,7 +525,6 @@ export function initModules(c) {
       root.querySelector('#up-check')?.addEventListener('click', async () => { root.querySelector('#up-check').disabled = true; await api('/update/check', { method: 'POST' }); draw(); });
       root.querySelector('#up-download')?.addEventListener('click', async () => { api('/update/download', { method: 'POST' }); setTimeout(draw, 400); });
       root.querySelector('#up-install')?.addEventListener('click', async () => { if (confirm('Instalar agora? O Sonora fecha e abre de novo na versão nova.')) { try { await api('/update/install', { method: 'POST' }); toast('Instalando…'); draw(); } catch (e) { toast(e.message); } } });
-      root.querySelector('#up-save')?.addEventListener('click', async () => { window.__cfg = await api('/config', { method: 'POST', body: { updateUrl: root.querySelector('#up-url').value.trim() } }); toast('Canal salvo'); await api('/update/check', { method: 'POST' }); draw(); });
       root.querySelector('#autoUpdate')?.addEventListener('change', async (e) => { window.__cfg = await api('/config', { method: 'POST', body: { autoUpdate: e.target.checked } }); toast('Salvo'); });
       clearTimeout(updPoll);
       if (['baixando', 'verificando', 'instalando'].includes(u.status) && document.body.contains(root)) updPoll = setTimeout(draw, 900);
@@ -537,17 +535,18 @@ export function initModules(c) {
   async function checkUpdateBanner() {
     try {
       const u = await api('/update');
-      if (u.status !== 'disponivel' && u.status !== 'pronto') return;
+      if (u.status !== 'pronto' && (u.autoUpdate || u.status !== 'disponivel')) return;
       if (document.getElementById('upd-banner') || store.get('updDismiss', '') === u.available?.version) return;
       const b = document.createElement('div');
       b.id = 'upd-banner'; b.className = 'upd-banner';
-      b.innerHTML = `<b>Atualização ${esc(u.available.version)} disponível</b><span>${esc((u.available.notes || '').split('\n')[0].slice(0, 90))}</span><div class="inline"><a class="btn primary" href="#/settings?c=atualizacoes">Ver</a><button class="btn" data-x>Depois</button></div>`;
+      b.innerHTML = `<b>Atualização ${esc(u.available.version)} ${u.status === 'pronto' ? 'pronta' : 'disponível'}</b><span>${esc((u.available.notes || '').split('\n')[0].slice(0, 90))}</span><div class="inline"><a class="btn primary" href="#/settings?c=atualizacoes">Ver</a><button class="btn" data-x>Depois</button></div>`;
       b.querySelector('[data-x]').onclick = () => { store.set('updDismiss', u.available.version); b.remove(); };
       b.querySelector('a').onclick = () => b.remove();
       document.body.appendChild(b);
     } catch {}
   }
   setTimeout(checkUpdateBanner, 14000);
+  setInterval(checkUpdateBanner, 5 * 60000);
 
   // =====================================================================
   // Registro (erros e ações)

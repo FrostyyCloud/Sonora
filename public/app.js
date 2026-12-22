@@ -4,6 +4,7 @@ import { initModules } from './modules.js';
 import { initComunidade } from './comunidade.js';
 import { mountLyrics, LYRIC_STYLES, lyricStyle } from './lyric-styles.js';
 import { initPersonalizar } from './personalizar.js';
+import { initContas } from './contas.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
 import { initNovidades } from './novidades.js';
 import { initBuscaPlaylists } from './busca-playlists.js';
@@ -25,6 +26,8 @@ const bigThumb = (u, n = 1200) => {
   n = IMG_SIZES.find((s) => s >= n) ?? 1200;
   return String(u || '').replace(/=w\d+-h\d+/, `=w${n}-h${n}`).replace(/=s\d+/, `=s${n}`);
 };
+// Capa já borrada, feita uma vez no Rust (src/blur.rs). A placa de vídeo só estica.
+const soft = (u, b = 2.5, w = 64) => (/^https:\/\/[^/]*\.(googleusercontent|ytimg|ggpht|spotifycdn)\.com\/|^https:\/\/i\.scdn\.co\/|^\/api\//.test(u || '') ? `/api/blur?w=${w}&b=${b.toFixed(2)}&u=${encodeURIComponent(bigThumb(u, 226))}` : u || '');
 // Se algum tamanho falhar, volta para o tamanho original (544) em vez de mostrar imagem quebrada.
 document.addEventListener('error', (e) => {
   const im = e.target;
@@ -198,7 +201,7 @@ function cardHTML(it) {
 function featureHTML(it) {
   const key = reg(it);
   const sub = it.kind === 'song' ? artistNames(it) : it.subtitle || artistNames(it);
-  return `<div class="feature" data-key="${esc(key)}"><div class="bg" style="background-image:url('${esc(bigThumb(it.thumb, 120))}')"></div>
+  return `<div class="feature" data-key="${esc(key)}"><div class="bg" style="background-image:url('${esc(soft(it.thumb))}')"></div>
     <img loading="lazy" decoding="async" src="${esc(bigThumb(it.thumb, 300))}" alt="">
     <div style="min-width:0"><div class="f-kind">${esc(kindLabel[it.kind] || '')}</div><div class="f-title">${esc(it.title)}</div><div class="f-sub">${esc(sub)}</div></div></div>`;
 }
@@ -378,7 +381,7 @@ async function renderSearch(_, params) {
       const t = sec.top;
       const key = reg(t);
       html += `<h2>Melhor resultado</h2><div class="top-result">
-        <div class="top-card ${t.kind}" data-key="${esc(key)}"><div class="bg" style="background-image:url('${esc(t.thumb)}')"></div><img src="${esc(t.thumb)}" alt="">
+        <div class="top-card ${t.kind}" data-key="${esc(key)}"><div class="bg" style="background-image:url('${esc(soft(t.thumb))}')"></div><img src="${esc(t.thumb)}" alt="">
           <div class="tc-title">${esc(t.title)}</div><div class="tc-sub">${esc(t.subtitle || kindLabel[t.kind])}</div></div>
         <div>${trackList(sec.items.filter((i) => i.kind === 'song').slice(0, 5), { compact: true, context: ctx })}</div></div>`;
     } else if (type === 'song' || sec.kind === 'song') {
@@ -395,7 +398,7 @@ async function renderSearch(_, params) {
 }
 
 function heroHTML({ kind, d, lk, extraMeta = '', item = null }) {
-  return `<div class="hero"><div class="hero-bg" style="background-image:url('${esc(d.thumb)}')"></div><img src="${esc(d.thumb)}" alt="">
+  return `<div class="hero"><div class="hero-bg" style="background-image:url('${esc(soft(d.thumb, 3.5))}')"></div><img src="${esc(d.thumb)}" alt="">
     <div style="min-width:0"><div class="kind">${esc(kind)}</div><h1>${esc(d.title)}</h1>
       <div class="meta">${((d.artists?.length ? artistLinks(d) + ' · ' : '') + esc(d.subtitle || '') + extraMeta).replace(/^\s*·\s*/, '')}</div>
       ${d.description ? `<div class="desc">${esc(d.description)}</div>` : ''}
@@ -527,7 +530,36 @@ const allPlaylists = () => [...myPlaylists.map((p) => ({ ...p, src: 'minhas' }))
 
 // ---------- playlists próprias ----------
 let myPlaylists = [];
-let PLS = null; // busca-playlists.js, ligado no fim do arquivo
+// Fundo do app e da tela cheia, com o desfoque que a pessoa escolheu.
+function paintBackdrops(t = player.current) {
+  if (!t?.thumb) return;
+  const put = (el, src) => { if (el.dataset.src === src) return; el.dataset.src = src; el.classList.remove('on'); el.onload = () => el.classList.add('on'); el.src = src; };
+  put($('#ambient-img'), soft(t.thumb, 0.4 + ui.bgBlur / 55));
+  put($('#fp-bg'), ui.fpBlur < 12 ? bigThumb(t.thumb, 544) : soft(t.thumb, ui.fpBlur / 24));
+}
+onUI(() => paintBackdrops());
+// Mede os quadros enquanto a pessoa rola. Três rolagens lentas seguidas: tela simples até rolar liso de novo por um tempo.
+{
+  let busy = false, slow = 0, fast = 0;
+  document.addEventListener('scroll', () => {
+    if (busy || !ui.autoPerf || document.hidden) return;
+    busy = true;
+    const gaps = [];
+    let last = performance.now();
+    const tick = (t) => {
+      gaps.push(t - last); last = t;
+      if (gaps.length < 24) return requestAnimationFrame(tick);
+      const mid = gaps.slice(2).sort((a, b) => a - b)[11];
+      if (mid > 22) { slow++; fast = 0; } else { fast++; slow = 0; }
+      if (slow >= 3) document.body.classList.add('leve');
+      else if (fast >= 40) document.body.classList.remove('leve');
+      setTimeout(() => { busy = false; }, 400);
+    };
+    requestAnimationFrame(tick);
+  }, { capture: true, passive: true });
+}
+onUI(() => { if (!ui.autoPerf) document.body.classList.remove('leve'); });
+let PLS = null, CONTAS = null; // busca-playlists.js, ligado no fim do arquivo
 let BIB = null; // biblioteca.js, ligado no fim do arquivo
 async function loadMyPlaylists() {
   try { myPlaylists = await api('/my-playlists'); } catch { myPlaylists = []; }
@@ -546,8 +578,9 @@ function renderLibList() {
   const own = (p) => item(`#/mypl/${esc(p.id)}`, '', `<span class="li-art">${mosaicHTML({ ...p, thumbs: p.thumbs })}</span>`, p.title, `Playlist · ${p.count} músicas`, name === 'mypl' && arg === p.id ? 'active' : '', `data-pl="${esc(p.id)}" draggable="true"`);
   const yt = (p) => item(`#/playlist/${esc(p.id)}`, '', `<span class="li-art"><img loading="lazy" src="${esc(p.thumb || 'cover.svg')}" alt=""></span>`, p.title, p.subtitle || 'Playlist', location.hash === '#/playlist/' + p.id ? 'active' : '', `data-pl="${esc(p.id)}" draggable="true"`);
   const mine = (p) => (!show(p.src) ? '' : p.src === 'yt' ? yt(p) : own(p));
+  const sps = CONTAS?.spotify() || [];
   const restYt = g.rest.filter((p) => p.src === 'yt');
-  const chips = [['tudo', 'Tudo'], ['minhas', 'Minhas'], ...(ytLib.length ? [['yt', 'YouTube']] : []), ...(saved.length ? [['salvos', 'Salvos']] : [])];
+  const chips = [['tudo', 'Tudo'], ['minhas', 'Minhas'], ...(ytLib.length ? [['yt', 'YouTube']] : []), ...(sps.length ? [['spotify', 'Spotify']] : []), ...(saved.length ? [['salvos', 'Salvos']] : [])];
   const keep = box.scrollTop;
   box.innerHTML = `<div class="lib-chips">${chips.map(([k, l]) => `<button class="chip ${g.filter === k ? 'active' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>` +
     (g.filter !== 'tudo' ? '' : item('#/favorites', 'favorites', `<span class="li-art fav">${ICON.starFill}</span>`, 'Favoritas', `Playlist · ${favorites.size} músicas`) +
@@ -557,6 +590,7 @@ function renderLibList() {
       g.folders.map((f) => `<button class="lib-item lib-folder ${f.open ? 'open' : ''}" data-folder="${esc(f.id)}" aria-expanded="${!!f.open}" title="${esc(f.name)}"><span class="li-art">${ICON.folder}</span><span class="li-text"><span class="li-title">${esc(f.name)}</span><br><span class="li-sub">Pasta · ${f.list.length} playlists</span></span></button>${f.open ? `<div class="lib-in">${f.list.map(mine).join('')}</div>` : ''}`).join('') +
       g.rest.filter((p) => p.src !== 'yt').map(mine).join('') +
       (restYt.length && show('yt') ? '<div class="lib-sep"></div><div class="lib-sub">Do YouTube</div>' + restYt.map(mine).join('') : '')) +
+    (sps.length && show('spotify') ? '<div class="lib-sep"></div><div class="lib-sub">Do Spotify</div>' + sps.map((p) => item(`#/spotify/${esc(p.id)}`, '', `<span class="li-art">${p.thumb ? `<img loading="lazy" decoding="async" src="${esc(p.thumb)}" alt="">` : ICON.music}</span>`, p.title, p.subtitle || 'Spotify', name === 'spotify' && arg === p.id ? 'active' : '')).join('') : '') +
     // o que você salvou do YouTube Music: álbuns, playlists e artistas
     (saved.length && show('salvos') ? '<div class="lib-sep"></div>' : '') +
     (show('salvos') ? saved : []).map((s) => item(`#/${s.kind}/${esc(s.id)}`, '', `<span class="li-art ${s.kind === 'artist' ? 'round' : ''}">${s.thumb ? `<img loading="lazy" decoding="async" src="${esc(bigThumb(s.thumb, 120))}" alt="">` : ICON.music}</span>`, s.title, `${kindLabel[s.kind]}${s.subtitle && s.kind !== 'artist' ? ' · ' + s.subtitle : ''}`, name === s.kind && arg === s.id ? 'active' : '')).join('');
@@ -587,7 +621,7 @@ async function renderMyPlaylist(id) {
   const lk = nextListKey();
   const total = p.tracks.reduce((s, t) => s + (t.duration || 0), 0);
   const thumbs = p.tracks.slice(0, 4).map((t) => t.thumb);
-  view.innerHTML = `<div><div class="hero"><div class="hero-bg" style="background-image:url('${esc(p.cover || thumbs[0] || '')}')"></div>
+  view.innerHTML = `<div><div class="hero"><div class="hero-bg" style="background-image:url('${esc(soft(p.cover || thumbs[0] || '', 3.5))}')"></div>
     <div class="mosaic-hero cover-edit" id="pl-cover" title="Trocar a foto da playlist">${mosaicHTML({ thumbs, cover: p.cover })}
       <div class="cover-overlay"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg><span>Trocar foto</span></div></div>
     <div style="min-width:0"><div class="kind">Minha playlist</div><h1>${esc(p.title)}</h1>
@@ -781,7 +815,7 @@ document.addEventListener('click', (e) => { if (!e.target.closest('#account')) d
 // ====================================================================
 const SET_CATS = [
   ['perfil', 'Meu perfil', 'user'], ['reproducao', 'Reprodução', 'play2'], ['letras', 'Letras', 'lyrics'],
-  ['downloads', 'Downloads', 'dl'], ['conta', 'YouTube Music', 'link'],
+  ['downloads', 'Downloads', 'dl'], ['conta', 'Contas de música', 'link'],
   ['desempenho', 'Desempenho', 'bolt'], ['dados', 'Dados e backup', 'disk'], ['atalhos', 'Atalhos', 'keys'],
   ['creditos', 'Créditos', 'heart'], ['sobre', 'Sobre', 'info'],
 ];
@@ -813,7 +847,7 @@ async function renderSettings(_, params) {
       ${IN_SHELL ? sw('gameMode', 'Modo jogo', 'Quando o Sonora não está em foco (por exemplo atrás de um jogo), ele para de desenhar a tela e usa prioridade baixa, para não roubar FPS. A música continua tocando. Vale após reiniciar o app.', cfg.gameMode !== false) + sw('closeToTray', 'Fechar a janela continua tocando', 'O Sonora vai para a bandeja do sistema (perto do relógio) em vez de sair', cfg.closeToTray) : ''}</div>
     <div class="setting"><h3>Som</h3><p>Equalizador, velocidade, crossfade, pular silêncio e timer para dormir ficam nos botões do player.</p>
       <div class="inline"><button class="btn" id="open-fx">${ICON.sliders} Abrir equalizador e efeitos</button></div></div>
-    <div class="setting"><h3>Qualidade do áudio</h3><p>O YouTube Music entrega no máximo Opus ~160 kbps (ou AAC 256 kbps com Premium). O app sempre escolhe a melhor qualidade disponível.</p></div>`;
+    <div class="setting"><h3>Qualidade do áudio</h3><p>O Sonora sempre pega o melhor arquivo que existe: Opus de até 160 kbps, ou 256 kbps se sua conta tem YouTube Premium e entrou pela janela de login. Músicas do Spotify tocam nessa mesma qualidade. Com o equalizador desligado, o som passa sem nenhum filtro.</p><a class="btn" href="#/settings?c=conta">Conectar conta</a></div>`;
   }
 
 
@@ -829,22 +863,7 @@ async function renderSettings(_, params) {
   }
 
   if (cat === 'conta') {
-    body = `<div class="setting"><h3>Conta do YouTube Music</h3>
-      ${acc.loggedIn
-        ? `<p>Conectado como <b>${esc(acc.name || 'sua conta')}</b>. Suas playlists e recomendações aparecem no Início e na Biblioteca.</p><button class="btn" id="logout">Desconectar</button>`
-        : `<p>Conectar a conta libera suas playlists, recomendações personalizadas e, com Premium, o áudio de 256 kbps.</p>
-           <button class="btn primary" id="google-login">Entrar com o Google</button>
-           <div id="google-box" style="margin:12px 0"></div>
-           <p style="margin:14px 0 6px;font-size:13px"><b>Ou</b> conecte colando o cookie:</p>
-           <ol>
-             <li>No navegador, abra <code>music.youtube.com</code> já logado na sua conta.</li>
-             <li>Aperte <kbd>F12</kbd>, vá na aba <b>Rede</b> (Network) e recarregue a página com <kbd>F5</kbd>.</li>
-             <li>Clique em qualquer item chamado <code>browse</code> ou <code>next</code> e procure <b>Cabeçalhos de solicitação</b> → <code>cookie</code>.</li>
-             <li>Clique com o botão direito no valor do cookie → <b>Copiar valor</b> e cole abaixo.</li>
-           </ol>
-           <textarea id="cookie" placeholder="Cole aqui o valor do cookie (contém SAPISID=...)"></textarea>
-           <p style="margin:8px 0 12px;font-size:13px">O cookie é como uma senha: fica só neste PC, cifrado com a proteção do Windows, e só é usado para falar com o YouTube.</p>
-           <button class="btn primary" id="connect">Conectar</button>`}</div>`;
+    body = CONTAS.youtubeCard(acc) + CONTAS.spotifyCard();
   }
 
   if (cat === 'dados') {
@@ -901,7 +920,7 @@ async function renderSettings(_, params) {
       <div class="choices">${[['bonito', 'Bonito', 'Vidro líquido, animações e fundo da capa'], ['equilibrado', 'Equilibrado', 'Vidro fosco, menos desfoque'], ['leve', 'Leve', 'Opaco, sem desfoque e sem animações']]
         .map(([k, n, d]) => `<button class="choice" data-perf="${k}"><div class="pv ${k === 'bonito' ? 'liquid' : k === 'equilibrado' ? 'frosted' : 'opaque'}"><i></i></div><b>${n}</b><span>${d}</span></button>`).join('')}</div></div>
       <div class="setting"><h3>Ajustes finos</h3>
-        ${sw('autoPerf', 'Desempenho automático', 'Se o app engasgar, sugere o modo leve sozinho', ui.autoPerf)}
+        ${sw('autoPerf', 'Desempenho automático', 'Com o PC ocupado (jogo aberto), tira brilho e transparência sozinho', ui.autoPerf)}
         ${sw('reduceBlur', 'Reduzir desfoque', 'Desliga o vidro: é o que mais pesa em PCs fracos', ui.reduceBlur)}
         ${sw('reduceMotion', 'Reduzir animações', '', ui.reduceMotion)}
         ${row('Fundo', 'Fundo "capa da música" usa mais processamento', seg('bg', [['cover', 'Capa'], ['gradient', 'Degradê'], ['solid', 'Sólido'], ['none', 'Preto']], ui.bg))}</div>
@@ -1197,6 +1216,7 @@ function wireSettings(cat, cfg) {
   root.querySelector('#open-fx')?.addEventListener('click', () => togglePop('#fx-panel'));
 
   // conta
+  if (cat === 'conta') CONTAS.wire(root);
   root.querySelector('#connect')?.addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Conectando…';
     try {
@@ -1366,10 +1386,8 @@ const player = {
     $('#fp-title').textContent = t.title;
     $('#fp-artist').innerHTML = artistLinks(t);
     $('#fp-art').src = big;
-    $('#fp-bg').src = bigThumb(t.thumb, 226) || '';
+    paintBackdrops(t);
     $('#fp-context').textContent = this.context ? `Tocando de ${this.context}` : 'Tocando agora';
-    const amb = $('#ambient-img');
-    if (t.thumb) { amb.classList.remove('on'); amb.onload = () => amb.classList.add('on'); amb.src = bigThumb(t.thumb, 60); }
     document.title = `${t.title} · ${artistNames(t)} — Sonora`;
     refreshFavButtons();
     document.querySelectorAll('.track').forEach((r) => r.classList.toggle('playing', r.dataset.id === t.id));
@@ -1456,27 +1474,28 @@ audio.addEventListener('error', async () => {
   const t = player.current;
   if (!t || !audio.src || !wantPlay) return;
   wantPlay = false;
-  let why = '';
+  let why = '', acc = null;
   try { await api('/source/' + t.id); } catch (e) { why = e.message; }
-  if (player.current?.id !== t.id) return;
   const asked = /bot|sign in|login|403|bloquead/i.test(why);
+  if (asked && navigator.onLine) acc = await api('/account').catch(() => null);
+  if (player.current?.id !== t.id) return;
   // o YouTube recusou: pular a fila inteira só pioraria, então paramos e dizemos o que houve
   if (asked || ++failsInRow >= 3 || !navigator.onLine) {
     failsInRow = 0;
-    showPlayError(!navigator.onLine ? 'Sem internet. As músicas baixadas continuam tocando.' : asked ? 'O YouTube recusou tocar esta música agora. Costuma passar sozinho depois de um tempo.' : 'Várias músicas seguidas não tocaram. Veja a internet e tente de novo.');
+    showPlayError(!navigator.onLine ? 'Sem internet. As músicas baixadas continuam tocando.' : asked && acc && acc.mode !== 'janela' ? 'O YouTube só toca esta música para quem entrou na conta.' : asked ? 'O YouTube recusou tocar esta música agora. Costuma passar sozinho depois de um tempo.' : 'Várias músicas seguidas não tocaram. Veja a internet e tente de novo.', !!acc && acc.mode !== 'janela');
     return;
   }
   toast('Não deu para tocar esta música, indo para a próxima');
   setTimeout(() => player.next(true), 1200);
 });
-function showPlayError(msg) {
+function showPlayError(msg, enter = false) {
   document.getElementById('play-error')?.remove();
   const d = document.createElement('div');
   d.id = 'play-error';
   d.setAttribute('role', 'alert');
-  d.innerHTML = `<span>${esc(msg)}</span><button data-r>Tentar de novo</button><a href="#/downloads">Ver as baixadas</a><button data-x aria-label="Fechar">${ICON.x}</button>`;
+  d.innerHTML = `<span>${esc(msg)}</span>${enter ? '<a class="pe-main" href="#/settings?c=conta">Entrar na conta</a>' : ''}<button data-r>Tentar de novo</button><a href="#/downloads">Ver as baixadas</a><button data-x aria-label="Fechar">${ICON.x}</button>`;
   d.querySelector('[data-r]').onclick = () => { d.remove(); player.load(true); };
-  d.querySelector('[data-x]').onclick = d.querySelector('a').onclick = () => d.remove();
+  d.querySelectorAll('[data-x], a').forEach((x) => { x.onclick = () => d.remove(); });
   document.body.append(d);
 }
 audio.addEventListener('playing', () => document.getElementById('play-error')?.remove());
@@ -1883,7 +1902,7 @@ let vizRaf = 0, vizColor = '#fa2d48';
 function getAnalyser() {
   ensureAudioGraph();
   if (!nodes) return null;
-  if (!analyser) { analyser = actx.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.78; nodes.bands[nodes.bands.length - 1].connect(analyser); }
+  if (!analyser) { analyser = actx.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.78; nodes.out.connect(analyser); }
   return analyser;
 }
 function startViz() {
@@ -2232,7 +2251,8 @@ let actx = null, nodes = null;
 function ensureAudioGraph() {
   if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
   try {
-    actx = new AudioContext();
+    // 'playback': memória maior, para não picotar com um jogo aberto
+    actx = new AudioContext({ latencyHint: 'playback' });
     const src = actx.createMediaElementSource(audio);
     const bass = actx.createBiquadFilter();
     bass.type = 'lowshelf'; bass.frequency.value = 90;
@@ -2247,9 +2267,13 @@ function ensureAudioGraph() {
     const limiter = actx.createDynamicsCompressor();
     limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.003; limiter.release.value = 0.1;
     let n = src;
-    for (const x of [bass, ...bands, fade, limiter]) { n.connect(x); n = x; }
-    n.connect(actx.destination);
-    nodes = { bass, bands, fade };
+    const input = actx.createGain(), out = actx.createGain();
+    src.connect(input);
+    n = bass;
+    for (const x of [...bands, limiter]) { n.connect(x); n = x; }
+    out.connect(fade);
+    fade.connect(actx.destination);
+    nodes = { input, bass, bands, limiter, out, fade, dirty: null };
     applyFx();
   } catch (e) { console.warn('Web Audio indisponível', e); }
 }
@@ -2259,6 +2283,13 @@ function applyFx() {
   if (!nodes) return;
   nodes.bands.forEach((b, i) => (b.gain.value = fx.eqOn ? fx.gains[i] : 0));
   nodes.bass.gain.value = fx.bass;
+  // sem ajuste nenhum, o som vai direto: filtros e limitador mudam o som mesmo zerados
+  const dirty = fx.bass !== 0 || (fx.eqOn && fx.gains.some((x) => x !== 0));
+  if (dirty === nodes.dirty) return;
+  nodes.dirty = dirty;
+  nodes.input.disconnect();
+  nodes.limiter.disconnect();
+  if (dirty) { nodes.input.connect(nodes.bass); nodes.limiter.connect(nodes.out); } else nodes.input.connect(nodes.out);
 }
 function rampFade(to, secs) {
   if (!nodes) return;
@@ -2300,7 +2331,7 @@ function startCrossfade(left) {
     g = actx.createGain();
     g.gain.value = 0;
     src.connect(g);
-    g.connect(nodes.bass); // passa pelo mesmo equalizador
+    g.connect(nodes.input); // passa pelo mesmo equalizador
   } catch { rampFade(0, left); return; }
   const fallback = () => { if (done) return; done = true; ghost.pause(); ghost.src = ''; rampFade(0, Math.max(0.3, (audio.duration - audio.currentTime) / (audio.playbackRate || 1))); };
   ghost.addEventListener('playing', () => {
@@ -2726,7 +2757,7 @@ routes.stats = async (arg, params) => {
   if (!s?.plays) return;
   const tt = s.topTracks[0], ta = s.topArtists[0], tal = s.topAlbums?.[0];
   const card = (cls, kind, img, label, big, sub, key) => `<div class="replay-card ${cls}" ${key ? `data-key="${esc(key)}"` : ''}>
-    ${img ? `<div class="rc-bg" style="background-image:url('${esc(img)}')"></div><img src="${esc(img)}" alt="" class="${kind === 'artist' ? 'round' : ''}">` : ''}
+    ${img ? `<div class="rc-bg" style="background-image:url('${esc(soft(img))}')"></div><img src="${esc(img)}" alt="" class="${kind === 'artist' ? 'round' : ''}">` : ''}
     <div class="rc-text"><div class="rc-label">${label}</div><div class="rc-big">${esc(big)}</div><div class="rc-sub">${esc(sub)}</div></div></div>`;
   const keyOf = (it) => (it?.id ? reg(it) : '');
   const html = `<div class="replay">
@@ -2937,26 +2968,8 @@ document.addEventListener('click', async (e) => {
 }, true);
 
 // =====================================================================
-// Desempenho automático e "oi" para o servidor
+// "Oi" para o servidor
 // =====================================================================
-// Se o app começar a engasgar (muitos quadros lentos), oferece o modo leve uma única vez.
-(function autoPerf() {
-  if (!ui.autoPerf || ui.reduceBlur) return;
-  let slow = 0, since = performance.now(), asked = false;
-  try {
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) if (e.duration > 120) slow++;
-      if (performance.now() - since >= 60000) { since = performance.now(); slow = 0; }
-      if (!asked && slow >= 12) {
-        asked = true;
-        if (confirm('O Sonora parece pesado neste PC.\n\nAtivar o modo leve? (menos desfoque e animações). Dá para voltar em Ajustes → Desempenho.')) {
-          setUI({ surface: 'frosted', glass: 25, reduceBlur: true, reduceMotion: true });
-          toast('Modo leve ativado');
-        } else setUI({ autoPerf: false });
-      }
-    }).observe({ type: 'long-animation-frame', buffered: false });
-  } catch {}
-})();
 // Fora da janela própria (versão com navegador), o servidor só fecha quando para de receber este sinal.
 if (!IN_SHELL) setInterval(() => fetch('/api/ping').catch(() => {}), 10000);
 // ---------- módulos da beta (rádios, inteligentes, Spotify, compartilhar, temas, contas, atualização, registro) ----------
@@ -2967,7 +2980,8 @@ const MOD = initModules({
 initComunidade({ api, view, $, esc, ICON, toast, store, routes, player, loading, loadMyPlaylists });
 const PERS = initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, presets: MOD.presets, player, applyArtworkColors });
 BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: MOD.presets, renderLibList, getPlaylists: allPlaylists, state: () => ({ downloaded, active: activeDownloads }), startDlPolling, refreshDownloads });
-PLS = initBuscaPlaylists({ api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists });
+CONTAS = initContas({ api, $, esc, ICON, toast, view, routes, cardHTML, renderLibList, onAccount: () => { renderAccount(); loadYtLib(); route(); } });
+PLS = initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists });
 initNovidades({ routes, view, esc, store, lyricDemo: PERS.lyricDemo, $ });
 // arrastar a borda da barra lateral muda a largura dela
 {
