@@ -31,8 +31,9 @@ if ($m.sha256 -ne (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()) { throw 
 "pronto para publicar: Sonora $ver em $repo ($([math]::Round($m.size / 1MB)) MB)"
 if ($SoConferir) { return }
 
-gh release view "v$ver" --repo $repo *> $null
-if ($LASTEXITCODE -eq 0) { throw "A versão $ver já foi publicada. Aumente a versão no Cargo.toml." }
+$tags = gh release list --repo $repo --limit 100 --json tagName --jq ".[].tagName"
+if ($LASTEXITCODE) { throw 'Não consegui falar com o GitHub.' }
+if ($tags -contains "v$ver") { throw "A versão $ver já foi publicada. Aumente a versão no Cargo.toml." }
 git -C $proj push origin HEAD:main
 if ($LASTEXITCODE) { throw 'O código não subiu. Nada foi publicado.' }
 # sobe como rascunho e só publica com os dois arquivos lá: ninguém vê uma versão pela metade
