@@ -15,7 +15,7 @@ if (-not $Silent) {
 
 # fecha o app
 Get-Process -Name Sonora -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force } catch {} }
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*start.js*' -or $_.CommandLine -like '*server\index.js*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*\Sonora\*helper.mjs*' -or $_.CommandLine -like '*\Sonora\*start.js*' -or $_.CommandLine -like '*\Sonora\*server\index.js*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*Sonora\janela*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
 Start-Sleep -Milliseconds 800
 

@@ -36,7 +36,7 @@ function Test-Newer($a, $b) {   # $a é mais nova que $b?
 
 function Stop-Sonora {
   Get-Process -Name Sonora -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch {} }
-  Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*Sonora*helper*helper.mjs*' -or $_.CommandLine -like '*start.js*' -or $_.CommandLine -like '*server\index.js*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*\Sonora\*helper.mjs*' -or $_.CommandLine -like '*\Sonora\*start.js*' -or $_.CommandLine -like '*\Sonora\*server\index.js*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }
   Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='chrome.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*Sonora\janela*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }
   Start-Sleep -Milliseconds 800
 }
