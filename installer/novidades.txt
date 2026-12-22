@@ -1,0 +1,11 @@
+Versão 4.16 (beta fechada)
+- Rádios (42 estações por clima, atividade, década e estilo) e rádio personalizada
+- Playlists inteligentes (8 prontas + as suas, com regras)
+- Importar playlists do Spotify (CSV do Exportify ou dados do Spotify)
+- Compartilhar playlist por código ou arquivo .sonora
+- Temas prontos e fundo que pulsa com o grave da música
+- Várias contas no mesmo PC
+- Atualização automática por canal (com conferência SHA-256)
+- Registro completo de erros e ações, com relatório para enviar à equipe
+- Fila embaralhada de playlist agora toca só as músicas da própria playlist
+- Comunidade (posts, perfis e playlists públicas) chega na versão 6

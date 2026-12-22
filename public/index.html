@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <script>
+    // capa que falhou: tenta de novo (pelo servidor local) em vez de ficar em branco
+    addEventListener('error', function (e) {
+      var i = e.target;
+      if (!i || i.tagName !== 'IMG' || !i.getAttribute('src') || i.dataset.noart) return;
+      var orig = i.dataset.orig || i.getAttribute('src');
+      var fallback = function () { if (!i.dataset.noart) { i.dataset.noart = 1; i.src = 'cover.svg'; } };
+      if (!/^https:\/\/[^/]*(googleusercontent\.com|ytimg\.com|ggpht\.com)\//.test(orig)) return fallback();
+      var n = +(i.dataset.tries || 0);
+      if (n >= 3) return fallback();
+      i.dataset.orig = orig; i.dataset.tries = n + 1;
+      setTimeout(function () { i.src = '/api/img?u=' + encodeURIComponent(orig) + '&t=' + (n + 1); }, 400 + n * 1500);
+    }, true);
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sonora · beta fechada</title>
+  <script src="log.js"></script>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="polish.css">
+  <!-- Carrega logo de cara o que a tela inicial precisa (em paralelo com o JavaScript) -->
+  <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="app.js">
+  <link rel="modulepreload" href="appearance.js">
+  <script>
+    window.__pre = {};
+    (function () {
+      var get = function (u) { window.__pre[u] = fetch(u).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); };
+      ['/api/config', '/api/profile', '/api/favorites', '/api/my-playlists', '/api/downloads'].forEach(get);
+      if (!location.hash || location.hash === '#/home' || location.hash === '#/') { get('/api/home'); get('/api/history/recent?limit=20'); }
+    })();
+  </script>
+</head>
+<body>
+  <!-- Filtro SVG usado pelo modo "Vidro líquido" (refração suave nas bordas) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="liquid" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.01" numOctaves="2" seed="7" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="2" result="soft"/>
+      <feDisplacementMap in="SourceGraphic" in2="soft" scale="22" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+
+  <!-- Camadas de fundo (capa, papel de parede, degradê) -->
+  <div class="bg-layer" aria-hidden="true">
+    <img class="bg-cover" id="ambient-img" alt="">
+    <div class="bg-image"></div>
+    <div class="bg-grad"></div>
+    <div class="bg-dim"></div>
+  </div>
+
+  <div class="app">
+    <aside class="side">
+      <div class="panel nav-panel">
+        <div class="brand"><img src="icon.svg" alt=""><span>Sonora</span></div>
+        <nav>
+          <a href="#/home" data-nav="home"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
+          <a href="#/search" data-nav="search"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg><span>Explorar</span></a>
+          <a href="#/comunidade" data-nav="comunidade"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.2c2.6.2 4.5 2.2 4.5 4.8"/></svg><span>Comunidade</span></a>
+          <a href="#/radios" data-nav="radios"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg><span>Rádios</span></a>
+          <a href="#/stats" data-nav="stats"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Replay</span></a>
+        </nav>
+      </div>
+      <div class="panel lib-panel">
+        <div class="lib-head">
+          <a href="#/library" class="lib-title" data-nav="library"><svg viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 4l5 16"/></svg><span>Sua biblioteca</span></a>
+          <button class="icon-btn mini" id="new-pl" title="Nova playlist"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <nav class="lib-list" id="my-pls"></nav>
+      </div>
+    </aside>
+
+    <main class="main panel" id="main">
+      <header class="topbar">
+        <div class="tb-left">
+          <button class="icon-btn glass" onclick="history.back()" title="Voltar"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+          <button class="icon-btn glass" onclick="history.forward()" title="Avançar"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+        </div>
+        <div class="tb-center">
+          <a class="icon-btn home-btn" href="#/home" title="Início"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></a>
+          <div class="searchbox">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+            <input id="q" type="search" placeholder="O que você quer ouvir?" autocomplete="off" spellcheck="false">
+            <ul class="suggest" id="suggest" hidden></ul>
+          </div>
+        </div>
+        <div class="tb-right">
+          <a class="icon-btn glass" href="#/downloads" data-nav="downloads" title="Baixadas"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg><span class="badge dot" id="dl-badge" hidden></span></a>
+          <a class="icon-btn glass" href="#/settings" data-nav="settings" title="Ajustes e personalização"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
+          <div class="account" id="account"></div>
+        </div>
+      </header>
+      <section id="view" class="view"></section>
+    </main>
+
+    <aside class="rpanel panel" id="panel" hidden>
+      <div class="panel-head">
+        <span>Fila</span>
+        <button class="icon-btn" id="panel-close" title="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="panel-body" id="panel-body"></div>
+    </aside>
+  </div>
+
+  <!-- Player -->
+  <footer class="player" id="player">
+    <div class="np-mini" id="np-open" title="Abrir tela de reprodução">
+      <img id="np-cover" alt="">
+      <div class="np-text">
+        <div class="np-title" id="np-title">Nada tocando</div>
+        <div class="np-artist" id="np-artist">Escolha uma música</div>
+      </div>
+    </div>
+    <button class="icon-btn" id="np-fav" title="Favoritar" hidden></button>
+    <div class="controls">
+      <div class="buttons">
+        <button class="icon-btn sm" id="shuffle" title="Embaralhar fila"><svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+        <button class="icon-btn" id="prev" title="Anterior"><svg viewBox="0 0 24 24" class="fill"><path d="M11 6v12L2.5 12zM21.5 6v12L13 12z"/></svg></button>
+        <button class="play-btn" id="play" title="Tocar (Espaço)"><svg viewBox="0 0 24 24" class="fill" id="play-icon"><path d="M7 4.5v15l12.5-7.5z"/></svg></button>
+        <button class="icon-btn" id="next" title="Próxima"><svg viewBox="0 0 24 24" class="fill"><path d="M13 6v12l8.5-6zM2.5 6v12L11 12z"/></svg></button>
+        <button class="icon-btn sm" id="repeat" title="Repetir"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg><span class="rep-one" id="rep-one" hidden>1</span></button>
+      </div>
+      <div class="progress">
+        <span id="t-cur">0:00</span>
+        <div class="slider" id="seek"><div class="fill-bar"></div></div>
+        <span id="t-dur">0:00</span>
+      </div>
+    </div>
+    <div class="extras">
+      <span class="quality" id="quality" title="Qualidade do áudio" hidden></span>
+      <div class="pop-wrap">
+        <button class="icon-btn sm" id="btn-sleep" title="Timer para dormir"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span class="pill" id="sleep-left" hidden></span></button>
+        <div class="popover" id="sleep-menu" hidden>
+          <div class="pop-title">Timer para dormir</div>
+          <div class="pop-sub" id="sleep-status">A música para sozinha depois do tempo escolhido.</div>
+          <div class="sleep-grid">
+            <button data-sleep="5">5 min</button><button data-sleep="15">15 min</button><button data-sleep="30">30 min</button>
+            <button data-sleep="45">45 min</button><button data-sleep="60">1 hora</button><button data-sleep="90">1h30</button>
+            <button data-sleep="track" class="wide">No fim desta música</button>
+            <button data-sleep="off" class="wide off">Desligar timer</button>
+          </div>
+        </div>
+      </div>
+      <div class="pop-wrap">
+        <button class="icon-btn sm" id="btn-fx" title="Equalizador e efeitos"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+        <div class="popover fx" id="fx-panel" hidden>
+          <div class="pop-head"><div class="pop-title">Equalizador</div>
+            <label class="switch"><input type="checkbox" id="eq-on"><span></span></label></div>
+          <div class="eq-presets" id="eq-presets"></div>
+          <div class="eq" id="eq"></div>
+          <div class="fx-row"><span>Velocidade</span><input type="range" id="speed" min="0.5" max="2" step="0.05" value="1"><b id="speed-val">1,00×</b></div>
+          <label class="fx-check"><input type="checkbox" id="keep-pitch" checked> Manter o tom da voz ao mudar a velocidade</label>
+          <div class="fx-row"><span>Reforço de grave</span><input type="range" id="bass" min="0" max="12" step="1" value="0"><b id="bass-val">0 dB</b></div>
+          <div class="fx-row"><span>Crossfade</span><input type="range" id="fade" min="0" max="12" step="1" value="3"><b id="fade-val">3 s</b></div>
+          <label class="fx-check" style="margin-left:0"><input type="checkbox" id="skip-silence"> Pular silêncio (acelera trechos sem som, como no começo e fim das faixas)</label>
+          <button class="btn small" id="fx-reset">Restaurar padrão</button>
+        </div>
+      </div>
+      <button class="icon-btn sm" id="btn-pip" title="Mini player flutuante (sempre visível)"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
+      <button class="icon-btn sm" id="btn-lyrics" title="Letra"><svg viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-4 3v-3H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h5"/></svg></button>
+      <button class="icon-btn sm" id="btn-queue" title="Fila"><svg viewBox="0 0 24 24"><path d="M3 6h13M3 12h13M3 18h9M17 15l4 3-4 3z"/></svg></button>
+      <button class="icon-btn sm" id="btn-full" title="Tela cheia (F11)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="icon-btn sm" id="mute" title="Mudo"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg></button>
+      <div class="slider vol" id="volume"><div class="fill-bar"></div></div>
+    </div>
+  </footer>
+
+
+  <!-- Tela de reprodução em tela cheia — layout do BitChord para TV/desktop -->
+  <div class="fullplayer mode-art" id="fp" hidden>
+    <div class="fp-bg"><div class="fp-grad" id="fp-grad"></div><img id="fp-bg" alt=""></div>
+    <div class="fp-top">
+      <button class="icon-btn glass" id="fp-close" title="Fechar (Esc)"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div class="fp-context" id="fp-context">Tocando</div>
+      <div class="fp-top-right">
+        <span class="quality" id="fp-quality"></span>
+        <button class="pill-btn" id="fp-speed" title="Velocidade (clique para mudar)">1×</button>
+        <button class="pill-btn" id="fp-sleep" title="Timer para dormir"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
+        <button class="pill-btn" id="fp-eq" title="Equalizador e efeitos (E)"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+        <button class="pill-btn" id="fp-pip" title="Mini player flutuante (P)"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
+      </div>
+    </div>
+
+    <div class="fp-stage">
+      <canvas class="fp-viz" id="fp-viz"></canvas>
+      <img class="fp-art" id="fp-art" alt="">
+      <div class="fp-lyrics" id="fp-lyrics"></div>
+      <div class="fp-upnext" id="fp-upnext">
+        <div class="fp-upnext-head">
+          <h3>A seguir</h3>
+          <div class="fp-upnext-btns">
+            <button class="round-btn sm" id="fp-shuffle" title="Embaralhar a fila"><svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+            <button class="round-btn sm" id="fp-repeat" title="Repetir"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
+            <button class="round-btn sm" id="fp-autoplay" title="Reprodução automática: continua com músicas parecidas quando a fila acabar"><svg viewBox="0 0 24 24"><path d="M18.2 8.5c2.4 0 3.8 1.6 3.8 3.5s-1.4 3.5-3.8 3.5C14.5 15.5 9.5 8.5 5.8 8.5 3.4 8.5 2 10.1 2 12s1.4 3.5 3.8 3.5c3.7 0 8.7-7 12.4-7z"/></svg></button>
+          </div>
+        </div>
+        <div class="fp-upnext-row" id="fp-upnext-row"></div>
+      </div>
+    </div>
+
+    <div class="fp-bottom">
+      <div class="fp-row">
+        <div class="fp-meta">
+          <div class="fp-title" id="fp-title"></div>
+          <div class="fp-artist" id="fp-artist"></div>
+        </div>
+        <div class="fp-transport">
+          <button class="fp-btn" id="fp-prev" title="Anterior"><svg viewBox="0 0 24 24" class="fill"><path d="M11 6v12L2.5 12zM21.5 6v12L13 12z"/></svg></button>
+          <button class="fp-btn play" id="fp-play" title="Tocar/Pausar"></button>
+          <button class="fp-btn" id="fp-next" title="Próxima"><svg viewBox="0 0 24 24" class="fill"><path d="M13 6v12l8.5-6zM2.5 6v12L11 12z"/></svg></button>
+        </div>
+        <div class="fp-actions">
+          <div class="fp-vol" title="Volume">
+            <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" stroke="none"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>
+            <div class="slider" id="fp-volume"><div class="fill-bar"></div></div>
+          </div>
+          <button class="round-btn" id="fp-fav" title="Favoritar"></button>
+          <button class="round-btn" data-fpmode="lyrics" title="Letra (Ctrl+L)"><svg viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M9 9.5v1.5M9 9.5h.01M14 9.5v1.5M14 9.5h.01" stroke-width="2.6"/></svg></button>
+          <button class="round-btn" data-fpmode="viz" title="Visualizador de áudio"><svg viewBox="0 0 24 24"><path d="M4 14v-4M8 18V6M12 15V9M16 20V4M20 14v-4" stroke-width="2.4"/></svg></button>
+          <button class="round-btn" data-fpmode="queue" title="A seguir"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" stroke-width="2.4"/></svg></button>
+          <div class="menu-wrap">
+            <button class="round-btn" id="fp-more" title="Mais"><svg viewBox="0 0 24 24" class="fill"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+            <div class="menu" id="fp-menu" hidden>
+              <button data-act="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg><span>Baixar</span></button>
+              <button data-act="addpl"><svg viewBox="0 0 24 24"><path d="M3 6h12M3 12h12M3 18h7M17 14v7M13.5 17.5h7"/></svg><span>Adicionar à playlist</span></button>
+              <button data-act="album"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg><span>Ir para o álbum</span></button>
+              <button data-act="artist"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Ir para o artista</span></button>
+              <button data-act="radio"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg><span>Iniciar rádio</span></button>
+              <button data-act="sleep"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span>Timer para dormir</span></button>
+              <button data-act="fx"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Equalizador e efeitos</span></button>
+              <button data-act="nerd"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v5h1"/></svg><span>Informações técnicas</span></button>
+              <button data-act="copy"><svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg><span>Copiar link</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slider big knob" id="fp-seek"><div class="fill-bar"></div></div>
+      <div class="fp-times"><span id="fp-cur">0:00</span><span id="fp-rem">-0:00</span></div>
+    </div>
+    <div class="nerd" id="nerd" hidden>
+      <div class="nerd-head">Informações técnicas <button class="icon-btn mini" id="nerd-close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div id="nerd-body"></div>
+    </div>
+  </div>
+
+  <!-- Menu de contexto (clique direito / botão "…") -->
+  <div class="ctx" id="ctx" hidden></div>
+
+  <div class="toast" id="toast" hidden></div>
+  <audio id="audio" preload="auto"></audio>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

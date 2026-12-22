@@ -1,0 +1,5 @@
+target/
+dist/
+ffmpeg.exe
+helper/node_modules/
+gen/
