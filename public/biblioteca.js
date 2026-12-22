@@ -1,6 +1,6 @@
 // Sonora — biblioteca: pastas, fixadas, ordenar, repetidas, "manter baixada" e tema por playlist.
 // Tudo fica em ui.lib, que já é salvo junto com o perfil.
-import { ui, setUI, setOverlay, applyTheme } from './appearance.js';
+import { ui, setUI, setOverlay } from './appearance.js';
 
 const EMPTY = { folders: [], pins: [], offline: [], themes: {}, filter: 'tudo' };
 export const lib = () => ({ ...EMPTY, ...ui.lib });
@@ -117,7 +117,8 @@ export function initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, 
     const ids = lib().offline.filter((id) => getPlaylists().some((p) => p.id === id));
     let n = 0;
     for (const id of ids) {
-      const p = await api('/my-playlists/' + encodeURIComponent(id)).catch(() => null);
+      const yt = getPlaylists().find((q) => q.id === id).src === 'yt';
+      const p = await api((yt ? '/playlist/' : '/my-playlists/') + encodeURIComponent(id)).catch(() => null);
       const { downloaded, active } = state();
       const busy = new Set(active.map((a) => a.id));
       const tracks = (p?.tracks || []).filter((t) => t.id && !downloaded.has(t.id) && !busy.has(t.id) && !tried.has(t.id));
@@ -150,12 +151,37 @@ export function initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, 
     ]);
   }
   function overlay() {
-    const id = location.hash.startsWith('#/mypl/') ? decodeURIComponent(location.hash.slice(7).split('?')[0]) : '';
+    const id = decodeURIComponent(/^#\/(?:mypl|playlist)\/([^?]+)/.exec(location.hash)?.[1] || '');
     setOverlay(lib().themes[id]?.patch || null);
   }
   addEventListener('hashchange', overlay);
 
   // ------------------------------------------------------- página da playlist
+  const findIn = (box, tracks) => {
+    $('#pl-find').oninput = (e) => {
+      const q = norm(e.target.value);
+      box.querySelectorAll('.track').forEach((r) => { const t = tracks(Number(r.dataset.index)); r.hidden = !!q && !norm(t).includes(q); });
+    };
+  };
+  const FIND = '<input type="search" id="pl-find" placeholder="Procurar nesta playlist" aria-label="Procurar nesta playlist">';
+  const keepHTML = (on) => `<label class="keep"><span class="switch"><input type="checkbox" id="pl-keep" ${on ? 'checked' : ''}><span></span></span> Manter baixada</label>`;
+
+  // playlists do YouTube: procurar, manter baixada e o menu. A ordem e as músicas são da conta, não mexemos nelas aqui.
+  const rawYt = routes.playlist;
+  routes.playlist = async (id, ...rest) => {
+    await rawYt(id, ...rest);
+    overlay();
+    const box = view.querySelector('.tracks');
+    if (!box) return;
+    const inLib = getPlaylists().some((p) => p.id === id);
+    box.insertAdjacentHTML('beforebegin', `<div class="pl-tools">${FIND}${inLib ? `<button class="btn" id="pl-more">Fixar, pasta ou tema…</button>${keepHTML(lib().offline.includes(id))}` : ''}</div>`);
+    const text = [...box.querySelectorAll('.track')].map((r) => `${r.querySelector('.t-title')?.textContent} ${r.querySelector('.t-artist')?.textContent} ${r.querySelector('.t-album')?.textContent}`);
+    findIn(box, (i) => text[i]);
+    if (!inLib) return;
+    $('#pl-more').onclick = (e) => { e.stopPropagation(); playlistMenu(id, e.clientX, e.clientY); };
+    $('#pl-keep').onchange = (e) => setOffline(id, e.target.checked);
+  };
+
   const rawMypl = routes.mypl;
   routes.mypl = async (id, ...rest) => {
     await rawMypl(id, ...rest);
@@ -169,15 +195,12 @@ export function initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, 
     if (!tracksBox.isConnected) return;
     const dup = duplicates(p.tracks), off = lib().offline.includes(id);
     tracksBox.insertAdjacentHTML('beforebegin', `<div class="pl-tools">
-      <input type="search" id="pl-find" placeholder="Procurar nesta playlist" aria-label="Procurar nesta playlist">
+      ${FIND}
       <select id="pl-sort" aria-label="Ordenar"><option value="">Ordenar por…</option>${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('')}</select>
       <button class="btn" id="pl-dup">${dup.length ? `Tirar repetidas (${dup.length})` : 'Sem repetidas'}</button>
-      <label class="keep"><span class="switch"><input type="checkbox" id="pl-keep" ${off ? 'checked' : ''}><span></span></span> Manter baixada</label></div>`);
+      ${keepHTML(off)}</div>`);
     $('#pl-dup').disabled = !dup.length;
-    $('#pl-find').oninput = (e) => {
-      const q = norm(e.target.value);
-      tracksBox.querySelectorAll('.track').forEach((r) => { const t = p.tracks[Number(r.dataset.index)]; r.hidden = !!q && !norm(`${t?.title} ${t?.artists?.map((a) => a.name).join(' ')} ${t?.album?.name || ''}`).includes(q); });
-    };
+    findIn(tracksBox, (i) => { const t = p.tracks[i]; return `${t?.title} ${t?.artists?.map((a) => a.name).join(' ')} ${t?.album?.name || ''}`; });
     $('#pl-sort').onchange = async (e) => {
       const s = SORTS[e.target.value];
       if (!s) return;
@@ -197,7 +220,7 @@ export function initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, 
   setTimeout(() => syncOffline().catch(() => {}), 15000);
   addEventListener('online', changed);
   overlay();
-  return { changed, applyTheme };
+  return { changed };
 }
 
 export const sizeText = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.round(b / 1e6)} MB`);

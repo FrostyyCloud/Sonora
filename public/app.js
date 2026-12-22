@@ -513,12 +513,8 @@ async function setHidden(id, hidden) {
   toast(hidden ? 'Playlist ocultada (só neste PC)' : 'Playlist de volta');
 }
 let showHidden = false;
-function ytLibHTML(item) {
-  const list = ytLib.filter((p) => !p.hidden);
-  if (!list.length) return '';
-  return '<div class="lib-sep"></div><div class="lib-sub">Do YouTube</div>' + list.map((p) =>
-    item(`#/playlist/${esc(p.id)}`, '', `<span class="li-art"><img loading="lazy" src="${esc(p.thumb || 'cover.svg')}" alt=""></span>`, p.title, p.subtitle || 'Playlist', location.hash === '#/playlist/' + p.id ? 'active' : '')).join('');
-}
+/** As suas e as da conta do YouTube numa lista só (para fixar, pastas e "manter baixada"). */
+const allPlaylists = () => [...myPlaylists.map((p) => ({ ...p, src: 'minhas' })), ...ytLib.filter((p) => !p.hidden).map((p) => ({ ...p, src: 'yt' }))];
 
 // ---------- playlists próprias ----------
 let myPlaylists = [];
@@ -535,19 +531,22 @@ function renderLibList() {
   const { name, arg } = parseHash();
   const item = (href, nav, art, title, sub, cls = '', extra = '') => `<a class="lib-item ${cls}" ${extra} href="${href}" ${nav ? `data-nav="${nav}"` : ''} title="${esc(title)}">${art}<span class="li-text"><span class="li-title">${esc(title)}</span><br><span class="li-sub">${esc(sub)}</span></span></a>`;
   const pendingDl = activeDownloads.filter((a) => a.status !== 'erro').length;
-  const g = libGroups(myPlaylists);
+  const g = libGroups(allPlaylists());
   const show = (k) => g.filter === 'tudo' || g.filter === k;
-  const mine = (p) => item(`#/mypl/${esc(p.id)}`, '', `<span class="li-art">${mosaicHTML({ ...p, thumbs: p.thumbs })}</span>`, p.title, `Playlist · ${p.count} músicas`, name === 'mypl' && arg === p.id ? 'active' : '', `data-pl="${esc(p.id)}" draggable="true"`);
+  const own = (p) => item(`#/mypl/${esc(p.id)}`, '', `<span class="li-art">${mosaicHTML({ ...p, thumbs: p.thumbs })}</span>`, p.title, `Playlist · ${p.count} músicas`, name === 'mypl' && arg === p.id ? 'active' : '', `data-pl="${esc(p.id)}" draggable="true"`);
+  const yt = (p) => item(`#/playlist/${esc(p.id)}`, '', `<span class="li-art"><img loading="lazy" src="${esc(p.thumb || 'cover.svg')}" alt=""></span>`, p.title, p.subtitle || 'Playlist', location.hash === '#/playlist/' + p.id ? 'active' : '', `data-pl="${esc(p.id)}" draggable="true"`);
+  const mine = (p) => (!show(p.src) ? '' : p.src === 'yt' ? yt(p) : own(p));
+  const restYt = g.rest.filter((p) => p.src === 'yt');
   const chips = [['tudo', 'Tudo'], ['minhas', 'Minhas'], ...(ytLib.length ? [['yt', 'YouTube']] : []), ...(saved.length ? [['salvos', 'Salvos']] : [])];
   const keep = box.scrollTop;
   box.innerHTML = `<div class="lib-chips">${chips.map(([k, l]) => `<button class="chip ${g.filter === k ? 'active' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>` +
     (g.filter !== 'tudo' ? '' : item('#/favorites', 'favorites', `<span class="li-art fav">${ICON.starFill}</span>`, 'Favoritas', `Playlist · ${favorites.size} músicas`) +
     item('#/downloads', 'downloads', `<span class="li-art dl">${ICON.dl}</span>`, 'Baixadas', pendingDl ? `Baixando ${pendingDl}…` : `${downloaded.size} no PC`)) +
-    (!show('minhas') ? '' : (myPlaylists.length ? '<div class="lib-sep"></div>' : '') +
+    (g.filter === 'salvos' ? '' : (g.pins.length || g.folders.length || myPlaylists.length ? '<div class="lib-sep"></div>' : '') +
       g.pins.map(mine).join('') +
       g.folders.map((f) => `<button class="lib-item lib-folder ${f.open ? 'open' : ''}" data-folder="${esc(f.id)}" aria-expanded="${!!f.open}" title="${esc(f.name)}"><span class="li-art">${ICON.folder}</span><span class="li-text"><span class="li-title">${esc(f.name)}</span><br><span class="li-sub">Pasta · ${f.list.length} playlists</span></span></button>${f.open ? `<div class="lib-in">${f.list.map(mine).join('')}</div>` : ''}`).join('') +
-      g.rest.map(mine).join('')) +
-    (show('yt') ? ytLibHTML(item) : '') +
+      g.rest.filter((p) => p.src !== 'yt').map(mine).join('') +
+      (restYt.length && show('yt') ? '<div class="lib-sep"></div><div class="lib-sub">Do YouTube</div>' + restYt.map(mine).join('') : '')) +
     // o que você salvou do YouTube Music: álbuns, playlists e artistas
     (saved.length && show('salvos') ? '<div class="lib-sep"></div>' : '') +
     (show('salvos') ? saved : []).map((s) => item(`#/${s.kind}/${esc(s.id)}`, '', `<span class="li-art ${s.kind === 'artist' ? 'round' : ''}">${s.thumb ? `<img loading="lazy" decoding="async" src="${esc(bigThumb(s.thumb, 120))}" alt="">` : ICON.music}</span>`, s.title, `${kindLabel[s.kind]}${s.subtitle && s.kind !== 'artist' ? ' · ' + s.subtitle : ''}`, name === s.kind && arg === s.id ? 'active' : '')).join('');
@@ -2956,7 +2955,7 @@ const MOD = initModules({
 });
 initComunidade({ api, view, $, esc, ICON, toast, store, routes, player, loading, loadMyPlaylists });
 const PERS = initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, presets: MOD.presets, player, applyArtworkColors });
-BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: MOD.presets, renderLibList, getPlaylists: () => myPlaylists, state: () => ({ downloaded, active: activeDownloads }), startDlPolling, refreshDownloads });
+BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: MOD.presets, renderLibList, getPlaylists: allPlaylists, state: () => ({ downloaded, active: activeDownloads }), startDlPolling, refreshDownloads });
 initNovidades({ routes, view, esc, store, lyricDemo: PERS.lyricDemo, $ });
 // arrastar a borda da barra lateral muda a largura dela
 {
