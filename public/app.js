@@ -1439,11 +1439,14 @@ audio.addEventListener('play', () => setPlayIcons(true));
 audio.addEventListener('pause', () => { setPlayIcons(false); $('#play').classList.remove('loading'); player.save(); });
 audio.addEventListener('ended', () => player.next(true));
 let failsInRow = 0;
+let wantPlay = false; // ao abrir o app a última música só é preparada: se falhar aí, não incomoda
+audio.addEventListener('play', () => { wantPlay = true; });
 audio.addEventListener('playing', () => { failsInRow = 0; });
 audio.addEventListener('error', async () => {
   $('#play').classList.remove('loading');
   const t = player.current;
-  if (!t || !audio.src) return;
+  if (!t || !audio.src || !wantPlay) return;
+  wantPlay = false;
   let why = '';
   try { await api('/source/' + t.id); } catch (e) { why = e.message; }
   if (player.current?.id !== t.id) return;

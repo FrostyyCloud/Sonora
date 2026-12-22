@@ -162,7 +162,7 @@ export function initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, 
     overlay();
     const tracksBox = view.querySelector('.tracks'), actions = view.querySelector('.hero .actions');
     if (!actions) return;
-    actions.insertAdjacentHTML('beforeend', `<button class="round-btn" id="pl-more" title="Mais opções">${ICON.dots || '…'}</button>`);
+    actions.insertAdjacentHTML('beforeend', `<button class="round-btn" id="pl-more" title="Mais opções">${ICON.more}</button>`);
     $('#pl-more').onclick = (e) => { e.stopPropagation(); playlistMenu(id, e.clientX, e.clientY); };
     if (!tracksBox) return;
     const p = await api('/my-playlists/' + encodeURIComponent(id));

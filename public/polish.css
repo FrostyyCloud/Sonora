@@ -207,3 +207,12 @@ body.idle :is(.fade-in, .modal, .ctx, .toast, .view .row > .card, .view .tracks 
 .lyr-tools button.val { min-width: 74px; }
 .lyr-tools button[data-lt=tap] { background: rgb(255 255 255 / .16); }
 .lyr-tools select { max-width: 104px; }
+
+/* campos no mesmo desenho do resto */
+.pl-tools input[type=search], .pl-tools select, .setting select { background: rgb(0 0 0 / .28); border: 1px solid rgb(255 255 255 / .12); color: var(--text); border-radius: 999px; padding: 11px 16px; font: 600 13.5px var(--font); outline: 0; }
+.pl-tools select option, .setting select option { background: #201a20; color: #fff; }
+.pl-tools input:focus-visible, .pl-tools select:focus-visible { border-color: #fff; }
+.track-head { background: none; backdrop-filter: none; text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 13px; }
+.hero { overflow: visible; }
+.hero .hero-bg { inset: -70px 0 -90px; transform: none; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); opacity: .85; pointer-events: none; }
+.hero .hero-bg::after { display: none; }

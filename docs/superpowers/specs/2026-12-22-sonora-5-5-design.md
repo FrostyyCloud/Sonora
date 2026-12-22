@@ -1,6 +1,6 @@
 # Sonora 5.5: desenho
 
-Situação: esperando aprovação. (A versão 6 fica para a Comunidade, como as novidades da 4.16 já prometiam.)
+Situação: aprovado em 22/12/2026 (estilos: Maré, Palavra viva, Palco, Marca-texto e Vinil; mais inspiração do BitChord). (A versão 6 fica para a Comunidade, como as novidades da 4.16 já prometiam.)
 
 ## Por quê
 Deixar o Sonora com o jeito de usar do Spotify sem perder a cara dele, dar muito mais controle do visual ao usuário e fazer a letra acender palavra por palavra no tempo certo.
@@ -34,7 +34,7 @@ Deixar o Sonora com o jeito de usar do Spotify sem perder a cara dele, dar muito
 - Ouvir no PC: alinhar a letra conhecida ao áudio (wav2vec2 português, Apache-2.0, 241 MB, em ONNX, de huggingface.co). Baixa uma vez, só com clique do usuário, com tamanho à vista. Resultado salvo por música. Vale para baixadas e para a música tocando.
 - Primeiro passo é medir com a música de teste: tempo de processamento e erro contra as fontes. Se o alinhador for ruim ou lento, ele não entra calado: informo e fica fonte + correção de atraso.
 - Relógio suave entre leituras de `currentTime`, desconto do atraso da saída de som, palavra acende 60 ms antes (ajustável). Ajuste fino por música: teclas e "bater o tempo".
-- Cinco estilos, cada um com um movimento próprio (modelo: exemplo-sonora-5-5.html): Maré (sobe em coluna), Vinil (gira no disco), Túnel (vem do fundo), Mural (cartaz que se preenche), Fita (corre de lado sob a agulha). A palavra acende inteira em todos. Cores vêm da capa. Com tempo só estimado, Túnel, Mural e Fita avisam que a letra está aproximada.
+- Cinco estilos, cada um com um movimento próprio (modelo: exemplo-sonora-5-5.html): Maré (padrão, sobe em coluna), Palavra viva (uma linha, palavras nascem), Palco (uma palavra gigante), Marca-texto (caneta atrás da palavra), Vinil (gira no disco). A palavra acende inteira em todos. Cores vêm da capa. Com tempo só estimado, a barra da letra avisa.
 - Fluidez: alvo de 60 quadros por segundo no app. No exemplo, dentro do painel de prévia, deu de 28 a 46; medir no app e aliviar desfoque e camadas até chegar. Modo leve e 'reduzir movimento' trocam por aparição simples.
 - Ajustes: fonte, tamanho, peso, alinhamento, espaço, cor cantada/não cantada ou da capa, brilho, desfoque, movimento, posição, fundo. Prévia ao vivo.
 - Lugares: painel direito, centro ou tela cheia. A escolha fica entre músicas e os controles não somem.

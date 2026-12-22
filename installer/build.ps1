@@ -1,11 +1,11 @@
-# Monta o instalador do Sonora em Rust (SonoraSetup.exe) com o IExpress do Windows.
+﻿# Monta o instalador do Sonora em Rust (SonoraSetup.exe) com o IExpress do Windows.
 # Pasta do app: Sonora.exe (Rust + Tauri) + ffmpeg.exe + node\node.exe + helper\ (youtubei.js).
 # Uso:  powershell -ExecutionPolicy Bypass -File installer\build.ps1   (depois de: cargo build --release)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $proj = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # sonora-rs\
-$old = Join-Path (Split-Path -Parent $proj) 'sonora'                            # app antigo (logo, créditos)
+$ico = Join-Path $proj 'icons\icon.ico'
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $proj 'target' }
 $exeRel = Join-Path $targetDir 'release\sonora.exe'
 if (-not (Test-Path $exeRel)) { throw "Falta $exeRel (rode: cargo build --release)." }
@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force $helper | Out-Null
 foreach ($f in 'helper.mjs', 'yt.js', 'nodefetch.js', 'config.js', 'logger.js', 'package.json') { Copy-Item (Join-Path $proj "helper\$f") $helper }
 Copy-Item (Join-Path $proj 'helper\node_modules') (Join-Path $helper 'node_modules') -Recurse
 Copy-Item (Join-Path $proj 'installer\uninstall.ps1') $stage
-Copy-Item (Join-Path $old 'sonora.ico') $stage
+Copy-Item $ico (Join-Path $stage 'sonora.ico')
 "app montado: $([math]::Round((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB"
 
 # ---------- zip ----------
@@ -39,9 +39,9 @@ $zip = Join-Path $setup 'Sonora.zip'
 # ---------- IExpress ----------
 $utf8bom = New-Object System.Text.UTF8Encoding $true
 [IO.File]::WriteAllText((Join-Path $setup 'install.ps1'), [IO.File]::ReadAllText((Join-Path $proj 'installer\install.ps1'), [Text.Encoding]::UTF8), $utf8bom)
-Copy-Item (Join-Path $old 'sonora.ico') $setup
-Copy-Item (Join-Path $old 'installer\sonora.png') $setup
-Copy-Item (Join-Path $old 'public\credits\team77.png') $setup
+Copy-Item $ico (Join-Path $setup 'sonora.ico')
+Copy-Item (Join-Path $proj 'icons\icon.png') (Join-Path $setup 'sonora.png')
+Copy-Item (Join-Path $proj 'public\credits\team77.png') $setup
 $run = @'
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
@@ -110,6 +110,6 @@ if (-not (Test-Path $exe)) { throw "O IExpress não gerou o instalador (código 
 
 # manifesto da atualização automática
 $ver = '5.5.0'
-$manifest = [ordered]@{ version = $ver; file = 'SonoraSetup.exe'; size = (Get-Item $exe).Length; sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower(); date = (Get-Date -Format 'yyyy-MM-dd'); notes = 'Sonora 5.0: reescrito em Rust. Abre bem mais rápido e usa menos memória. Login com o Google.' }
+$manifest = [ordered]@{ version = $ver; file = 'SonoraSetup.exe'; size = (Get-Item $exe).Length; sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower(); date = (Get-Date -Format 'yyyy-MM-dd'); notes = 'Sonora 5.5: letra por palavra com 5 estilos, página Personalizar, playlists do Spotify por link, pastas e novo visual.' }
 [IO.File]::WriteAllText((Join-Path $out 'atualizacao.json'), ($manifest | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
 "manifesto: $(Join-Path $out 'atualizacao.json')"
