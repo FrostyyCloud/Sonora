@@ -87,7 +87,7 @@ async fn ping() -> Response {
 }
 async fn info(St(st): S) -> R {
     ok(json!({
-        "name": "Sonora", "version": "5.0.0", "engine": "rust", "createdAt": "2025-12-14", "conta": st.active,
+        "name": "Sonora", "version": env!("CARGO_PKG_VERSION"), "engine": "rust", "createdAt": "2025-12-14", "conta": st.active,
         "credits": ["Team OverTakers", "Team77 Devs", "Cruzx7"], "communityUrl": ""
     }))
 }
@@ -298,6 +298,11 @@ async fn pl_patch(St(st): S, P(id): P<String>, Json(b): Json<Value>) -> R {
             if !t.is_empty() { p["title"] = json!(t); }
         }
         if let Some(d) = b.get("description").and_then(|v| v.as_str()) { p["description"] = json!(d.trim().chars().take(500).collect::<String>()); }
+        // nova ordem das músicas: quem não veio na lista fica no fim, nada some
+        if let Some(o) = b.get("order").and_then(|v| v.as_array()) {
+            let pos: std::collections::HashMap<&str, usize> = o.iter().enumerate().filter_map(|(i, x)| Some((x.as_str()?, i))).collect();
+            if let Some(tr) = p["tracks"].as_array_mut() { tr.sort_by_key(|t| pos.get(t["id"].as_str().unwrap_or("")).copied().unwrap_or(usize::MAX)); }
+        }
         p["updated"] = json!(now_ms());
         summary(p)
     })?;
@@ -668,6 +673,7 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/smart/preview", post(more::smart_preview))
         .route("/api/smart/{id}", get(more::smart_get).put(more::smart_update).delete(more::smart_delete))
         .route("/api/import/spotify", post(more::spotify_start))
+        .route("/api/spotify-link", get(more::spotify_link))
         .route("/api/import/{id}", get(more::spotify_status))
         .route("/api/my-playlists/{id}/share", get(more::share_get))
         .route("/api/my-playlists-import", post(more::share_import))

@@ -109,7 +109,7 @@ if (-not (Test-Path $exe)) { throw "O IExpress não gerou o instalador (código 
 "instalador: $exe  ($([math]::Round((Get-Item $exe).Length / 1MB)) MB)"
 
 # manifesto da atualização automática
-$ver = '5.0.0'
+$ver = '5.5.0'
 $manifest = [ordered]@{ version = $ver; file = 'SonoraSetup.exe'; size = (Get-Item $exe).Length; sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower(); date = (Get-Date -Format 'yyyy-MM-dd'); notes = 'Sonora 5.0: reescrito em Rust. Abre bem mais rápido e usa menos memória. Login com o Google.' }
 [IO.File]::WriteAllText((Join-Path $out 'atualizacao.json'), ($manifest | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
 "manifesto: $(Join-Path $out 'atualizacao.json')"

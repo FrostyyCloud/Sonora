@@ -323,6 +323,7 @@ pub async fn audio_source(root: &Path, id: &str) -> Result<Source, String> {
         if s.expires > Instant::now() + Duration::from_secs(60) { return Ok(s.clone()); }
     }
     // 1º: helper Node (youtubei.js), que acompanha o YouTube de hoje e entrega o áudio inteiro
+    let mut why: Option<String> = None; // o motivo do 1º caminho é o que vale mostrar
     match crate::helper::get(&format!("/source/{id}")).await {
         Ok(j) if j["url"].is_string() => {
             let left = (j["expires"].as_i64().unwrap_or(0) - crate::store::now_ms()) / 1000;
@@ -336,10 +337,10 @@ pub async fn audio_source(root: &Path, id: &str) -> Result<Source, String> {
             return Ok(s);
         }
         Ok(_) => {}
-        Err(m) => eprintln!("helper/source: {m}"),
+        Err(m) => { eprintln!("helper/source: {m}"); why = Some(m); }
     }
     let rp = init(root).await?;
-    let p = rp.query().player_from_clients(id, &[ClientType::Desktop, ClientType::DesktopMusic, ClientType::Mobile, ClientType::Tv, ClientType::Ios]).await.map_err(e)?;
+    let p = rp.query().player_from_clients(id, &[ClientType::Desktop, ClientType::DesktopMusic, ClientType::Mobile, ClientType::Tv, ClientType::Ios]).await.map_err(|x| why.unwrap_or_else(|| e(x)))?;
     let a = p.audio_streams.iter().max_by_key(|a| a.bitrate).ok_or("Nenhum formato de áudio disponível")?;
     let src = Source {
         url: a.url.clone(), mime: a.mime.clone(), codec: format!("{:?}", a.codec), bitrate: a.average_bitrate.max(a.bitrate) / 1000,

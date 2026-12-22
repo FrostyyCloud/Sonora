@@ -24,16 +24,16 @@ static MAN: Mutex<()> = Mutex::new(());
 fn jobs<T>(f: impl FnOnce(&mut HashMap<String, Job>) -> T) -> T {
     f(JOBS.lock().unwrap().get_or_insert_with(HashMap::new))
 }
+/// Tudo o que já foi baixado, mesmo que o arquivo tenha sumido: assim dá para baixar de novo.
 fn manifest(st: &State) -> serde_json::Map<String, Value> {
-    let mut m = read_json(&st.dir.join("downloads.json"), json!({})).as_object().cloned().unwrap_or_default();
-    m.retain(|_, d| fs::metadata(s(d, "file")).is_ok()); // sai do índice o que o usuário apagou
-    m
+    read_json(&st.dir.join("downloads.json"), json!({})).as_object().cloned().unwrap_or_default()
 }
+fn on_disk(d: &Value) -> bool { fs::metadata(s(d, "file")).is_ok() }
 fn save_manifest(st: &State, m: &serde_json::Map<String, Value>) {
     write_json(&st.dir.join("downloads.json"), &Value::Object(m.clone()), true);
 }
 pub fn local_file(st: &State, id: &str) -> Option<Value> {
-    manifest(st).get(id).cloned()
+    manifest(st).get(id).filter(|d| on_disk(d)).cloned()
 }
 fn safe(x: &str) -> String {
     let t: String = x.chars().filter(|c| !"<>:\"/\\|?*".contains(*c) && !c.is_control()).collect();
@@ -43,10 +43,12 @@ fn safe(x: &str) -> String {
 }
 
 pub async fn list(St(st): S) -> R {
-    let mut done: Vec<Value> = manifest(&st).into_values().collect();
-    done.sort_by_key(|d| -d["at"].as_i64().unwrap_or(0));
+    let mut all: Vec<Value> = manifest(&st).into_values().collect();
+    all.sort_by_key(|d| -d["at"].as_i64().unwrap_or(0));
+    let (mut done, missing): (Vec<Value>, Vec<Value>) = all.into_iter().partition(on_disk);
+    for d in &mut done { d["size"] = json!(fs::metadata(s(d, "file")).map(|m| m.len()).unwrap_or(0)); }
     let active: Vec<Value> = jobs(|j| j.values().map(|j| json!({ "id": j.track["id"], "track": j.track, "status": j.status, "progress": j.progress, "error": j.error })).collect());
-    Ok(Json(json!({ "done": done, "active": active })))
+    Ok(Json(json!({ "done": done, "missing": missing, "active": active })))
 }
 
 pub async fn enqueue(St(st): S, Json(b): Json<Value>) -> R {
@@ -242,7 +244,7 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
     if cfg["saveLrc"] != json!(false) && !lyric.is_null() {
         let side = if let Some(sy) = lyric["synced"].as_array() {
             let mut x = format!("[ti:{title}]\n[ar:{artist}]\n[al:{album}]\n[by:Sonora]\n");
-            for l in sy { let tt = l["t"].as_f64().unwrap_or(0.0); x += &format!("[{:02}:{:05.2}]{}\n", (tt / 60.0).floor() as i64, tt % 60.0, s(l, "text")); }
+            x += &crate::lyrics::to_lrc(sy);
             Some(("lrc", x))
         } else if !lyric_text.is_empty() { Some(("txt", lyric_text.clone())) } else { None };
         if let Some((e, data)) = side { let _ = fs::write(file.with_extension(e), data); }

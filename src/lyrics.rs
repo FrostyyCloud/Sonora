@@ -8,9 +8,11 @@ use std::{collections::HashMap, fs, path::PathBuf, sync::{Arc, OnceLock}, time::
 use unicode_normalization::UnicodeNormalization;
 
 type S = St<Arc<State>>;
-const ORDER: [&str; 4] = ["lrclib", "netease", "youtube", "lyricsovh"];
+const ORDER: [&str; 5] = ["lrcred", "lrclib", "netease", "youtube", "lyricsovh"];
+/// Versão do formato guardado. Letras antigas não têm tempo por palavra: buscamos de novo quando houver internet.
+const FORMAT: i64 = 2;
 fn provider_name(p: &str) -> &str {
-    match p { "lrclib" => "LRCLIB", "netease" => "NetEase", "youtube" => "YouTube Music", "lyricsovh" => "Lyrics.ovh", "custom" => "Sua letra", x => x }
+    match p { "lrcred" => "lrc.red", "lrclib" => "LRCLIB", "netease" => "NetEase", "youtube" => "YouTube Music", "lyricsovh" => "Lyrics.ovh", "custom" => "Sua letra", x => x }
 }
 fn re(cell: &'static OnceLock<Regex>, p: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(p).unwrap())
@@ -32,23 +34,128 @@ fn save(st: &State, id: &str, r: &Value) {
     write_json(&file(st, id), r, false);
 }
 
+/// Fecha as palavras de uma linha: quem não tem fim termina quando a próxima começa (ou no fim da linha).
+fn close_words(mut ws: Vec<(String, f64, Option<f64>)>, line_end: Option<f64>) -> Vec<Value> {
+    ws.retain(|w| !w.0.trim().is_empty());
+    let starts: Vec<f64> = ws.iter().map(|w| w.1).collect();
+    ws.into_iter().enumerate().map(|(i, (w, t, e))| {
+        let next = starts.get(i + 1).copied();
+        let end = e.or(next).or(line_end.map(|x| x.min(t + 1.6))).unwrap_or(t + 0.6);
+        let end = next.map_or(end, |n| end.min(n)).max(t);
+        json!({ "w": w.trim(), "t": r3(t), "e": r3(end) })
+    }).collect()
+}
+fn r3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
+
+/// Tempo por palavra só vale se for de verdade: em ordem e sem um monte de palavras espremidas no mesmo instante.
+fn words_ok(lines: &[Value]) -> bool {
+    let (mut n, mut bad) = (0, 0);
+    for l in lines {
+        let Some(ws) = l["words"].as_array() else { continue };
+        for p in ws.windows(2) {
+            n += 1;
+            if p[1]["t"].as_f64().unwrap_or(0.0) - p[0]["t"].as_f64().unwrap_or(0.0) < 0.05 { bad += 1; }
+        }
+    }
+    n >= 10 && bad * 5 < n
+}
+
 pub fn parse_lrc(lrc: &str) -> Vec<Value> {
     static TAG: OnceLock<Regex> = OnceLock::new();
     static ANY: OnceLock<Regex> = OnceLock::new();
     static WORD: OnceLock<Regex> = OnceLock::new();
-    let (tag, any, word) = (re(&TAG, r"\[(\d+):(\d+(?:[.:]\d+)?)\]"), re(&ANY, r"\[[^\]]*\]"), re(&WORD, r"<\d+:\d+(?:\.\d+)?>"));
-    let mut out: Vec<(f64, String)> = vec![];
+    let (tag, any, word) = (re(&TAG, r"\[(\d+):(\d+(?:[.:]\d+)?)\]"), re(&ANY, r"\[[^\]]*\]"), re(&WORD, r"<(\d+):(\d+(?:\.\d+)?)>([^<]*)"));
+    let secs = |a: &str, b: &str| a.parse::<f64>().unwrap_or(0.0) * 60.0 + b.replace(':', ".").parse::<f64>().unwrap_or(0.0);
+    let mut out: Vec<(f64, String, Vec<Value>)> = vec![];
     for line in lrc.lines() {
         let tags: Vec<_> = tag.captures_iter(line).collect();
         if tags.is_empty() { continue; }
-        let text = word.replace_all(&any.replace_all(line, ""), "").trim().to_string();
-        for m in tags {
-            let t = m[1].parse::<f64>().unwrap_or(0.0) * 60.0 + m[2].replace(':', ".").parse::<f64>().unwrap_or(0.0);
-            out.push((t, text.clone()));
+        let body = any.replace_all(line, "").to_string();
+        // LRC estendido: <mm:ss.xx>palavra ... e uma marca vazia no fim, que fecha a última palavra
+        let mut ws: Vec<(String, f64, Option<f64>)> = vec![];
+        let mut line_end = None;
+        for c in word.captures_iter(&body) {
+            let t = secs(&c[1], &c[2]);
+            if c[3].trim().is_empty() { line_end = Some(t); } else { ws.push((c[3].to_string(), t, None)); }
         }
+        if let (Some(l), Some(e)) = (ws.last_mut(), line_end) { l.2 = Some(e); }
+        let text = word.replace_all(&body, "$3").split_whitespace().collect::<Vec<_>>().join(" ");
+        let words = if tags.len() == 1 && ws.len() > 1 { close_words(ws, line_end) } else { vec![] };
+        for m in tags { out.push((secs(&m[1], &m[2]), text.clone(), words.clone())); }
     }
     out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    out.into_iter().map(|(t, text)| json!({ "t": t, "text": text })).collect()
+    out.into_iter().map(|(t, text, words)| if words.is_empty() { json!({ "t": t, "text": text }) } else { json!({ "t": t, "text": text, "words": words }) }).collect()
+}
+
+fn unxml(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&")
+}
+/// "1:02.5", "62.5" ou "62.5s" em segundos.
+fn clock(x: &str) -> f64 {
+    x.trim_end_matches('s').split(':').fold(0.0, |a, p| a * 60.0 + p.parse::<f64>().unwrap_or(0.0))
+}
+
+/// TTML (lrc.red): <p> é a linha e cada <span> é uma palavra ou uma sílaba. Sílabas coladas viram uma palavra só.
+pub fn parse_ttml(x: &str) -> Vec<Value> {
+    static P: OnceLock<Regex> = OnceLock::new();
+    static SPAN: OnceLock<Regex> = OnceLock::new();
+    static TAGS: OnceLock<Regex> = OnceLock::new();
+    let p = re(&P, r#"(?s)<p\b[^>]*?\bbegin="([^"]+)"(?:[^>]*?\bend="([^"]+)")?[^>]*>(.*?)</p>"#);
+    let span = re(&SPAN, r#"(?s)<span\b[^>]*?\bbegin="([^"]+)"[^>]*?\bend="([^"]+)"[^>]*>([^<]*)</span>((?:\s|</span>)*)"#);
+    let tags = re(&TAGS, r"<[^>]*>");
+    let mut out: Vec<Value> = vec![];
+    for c in p.captures_iter(x) {
+        let (t, end) = (clock(&c[1]), c.get(2).map(|e| clock(e.as_str())));
+        let mut ws: Vec<(String, f64, Option<f64>)> = vec![];
+        let mut glue = false;
+        for w in span.captures_iter(&c[3]) {
+            let raw = unxml(&w[3]);
+            if raw.trim().is_empty() { glue = false; continue; }
+            if glue && !raw.starts_with(char::is_whitespace) {
+                let l = ws.last_mut().unwrap();
+                l.0 += &raw;
+                l.2 = Some(clock(&w[2]));
+            } else {
+                ws.push((raw.clone(), clock(&w[1]), Some(clock(&w[2]))));
+            }
+            glue = !raw.ends_with(char::is_whitespace) && !w[4].contains(char::is_whitespace);
+        }
+        // vozes de fundo podem vir fora de ordem
+        ws.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        let text = if ws.is_empty() { unxml(&tags.replace_all(&c[3], "")) } else { ws.iter().map(|w| w.0.trim().to_string()).collect::<Vec<_>>().join(" ") };
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() { continue; }
+        let mut l = json!({ "t": r3(t), "text": text });
+        if let Some(e) = end { l["e"] = json!(r3(e)); }
+        if !ws.is_empty() { l["words"] = Value::Array(close_words(ws, end)); }
+        out.push(l);
+    }
+    out.sort_by(|a, b| a["t"].as_f64().partial_cmp(&b["t"].as_f64()).unwrap());
+    out
+}
+
+/// "lyricsfile" do LRCLIB (YAML): linhas com palavras marcadas em milissegundos.
+pub fn parse_lyricsfile(x: &str) -> Vec<Value> {
+    let Ok(y) = serde_yaml::from_str::<Value>(x) else { return vec![] };
+    let ms = |v: &Value| v.as_f64().map(|n| n / 1000.0);
+    y["lines"].as_array().into_iter().flatten().filter_map(|l| {
+        let t = ms(&l["start_ms"])?;
+        let end = ms(&l["end_ms"]);
+        let ws: Vec<_> = l["words"].as_array().into_iter().flatten().filter_map(|w| Some((s(w, "text"), ms(&w["start_ms"])?, ms(&w["end_ms"])))).collect();
+        let mut o = json!({ "t": r3(t), "text": s(l, "text").trim() });
+        if let Some(e) = end { o["e"] = json!(r3(e)); }
+        if !ws.is_empty() { o["words"] = Value::Array(close_words(ws, end)); }
+        Some(o)
+    }).collect()
+}
+
+/// Só passa adiante as palavras quando o tempo delas presta.
+fn trust(mut lines: Vec<Value>) -> Vec<Value> {
+    if !words_ok(&lines) { for l in &mut lines { l.as_object_mut().map(|o| o.remove("words")); } }
+    lines
+}
+fn has_words(d: &Value) -> bool {
+    d["synced"].as_array().map_or(false, |a| a.iter().any(|l| l["words"].is_array()))
 }
 fn norm(s: &str) -> String {
     let d: String = s.to_lowercase().nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect();
@@ -70,6 +177,13 @@ fn similar(a: &str, b: &str) -> bool {
     let (a, b) = (norm(a), norm(b));
     !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
 }
+async fn get_text(url: &str) -> Result<Option<String>, String> {
+    let c = reqwest::Client::builder().timeout(Duration::from_secs(9)).user_agent("Sonora/1.0 (player de musica pessoal)").build().map_err(|e| e.to_string())?;
+    let r = c.get(url).send().await.map_err(|e| e.to_string())?;
+    if r.status().as_u16() == 404 { return Ok(None); }
+    if !r.status().is_success() { return Err(format!("HTTP {}", r.status().as_u16())); }
+    r.text().await.map(Some).map_err(|e| e.to_string())
+}
 async fn get(url: &str, referer: Option<&str>) -> Result<Value, String> {
     let c = reqwest::Client::builder().timeout(Duration::from_secs(7)).user_agent("Sonora/1.0 (player de musica pessoal)").build().map_err(|e| e.to_string())?;
     let mut rq = c.get(url).header("Accept", "application/json");
@@ -89,7 +203,51 @@ fn found(synced: Vec<Value>, plain: String) -> Option<Value> {
         "plain": if plain.is_empty() { synced.iter().map(|l| s(l, "text")).collect::<Vec<_>>().join("\n") } else { plain } }))
 }
 
+/// Nota de um candidato: título e artista precisam bater, e a duração decide entre as versões
+/// (remix, ao vivo e acelerada têm outra duração e ficam de fora).
+fn score(c: &Ctx, title: &str, artist: &str, dur: f64) -> Option<f64> {
+    if !similar(&clean(title), &clean(&c.title)) || !similar(artist, &first_artist(&c.artist)) { return None; }
+    let diff = if c.duration > 0.0 && dur > 0.0 { (dur - c.duration).abs() } else { 2.0 };
+    if diff > 3.5 { return None; }
+    let same = norm(title) == norm(&c.title) || norm(&clean(title)) == norm(&clean(&c.title));
+    Some(10.0 - diff * 2.0 + if same { 2.0 } else { 0.0 })
+}
+
+/// lrc.red: tempo por palavra, achado pelo código da gravação (ISRC), que a Deezer informa de graça.
+async fn lrcred(c: &Ctx) -> Result<Option<Value>, String> {
+    let q = format!("artist:\"{}\" track:\"{}\"", first_artist(&c.artist), clean(&c.title));
+    let r = get(&format!("https://api.deezer.com/search?limit=10&q={}", enc(&q)), None).await?;
+    let mut hits: Vec<(f64, String)> = r["data"].as_array().into_iter().flatten()
+        .filter_map(|x| Some((score(c, &s(x, "title"), &s(&x["artist"], "name"), x["duration"].as_f64()?)?, s(x, "isrc"))))
+        .filter(|x| x.1.len() == 12 && x.1.chars().all(|c| c.is_ascii_alphanumeric())).collect();
+    hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    hits.dedup_by(|a, b| a.1 == b.1);
+    let mut second = None;
+    for (_, isrc) in hits.into_iter().take(3) {
+        let Some(x) = get_text(&format!("https://lrc.red/s/{isrc}.ttml")).await? else { continue };
+        let lines = trust(parse_ttml(&x));
+        if lines.len() < 3 { continue; }
+        let d = found(lines, String::new());
+        if d.as_ref().map_or(false, has_words) { return Ok(d); }
+        second = second.or(d);
+    }
+    Ok(second)
+}
+
 async fn lrclib(c: &Ctx) -> Result<Option<Value>, String> {
+    // primeiro, uma gravação igual que tenha o tempo de cada palavra
+    let v2 = format!("https://lrclib.net/api/v2/search?track_name={}&artist_name={}", enc(&clean(&c.title)), enc(&first_artist(&c.artist)));
+    if let Ok(Value::Array(list)) = get(&v2, None).await {
+        let mut ok: Vec<(f64, i64)> = list.iter().filter(|x| x["hasWordSync"] == json!(true))
+            .filter_map(|x| Some((score(c, &s(x, "trackName"), &s(x, "artistName"), x["duration"].as_f64()?)?, x["id"].as_i64()?))).collect();
+        ok.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        for (_, id) in ok.into_iter().take(2) {
+            let Ok(h) = get(&format!("https://lrclib.net/api/get/{id}"), None).await else { continue };
+            let lines = trust(parse_lyricsfile(h["lyricsfile"].as_str().unwrap_or("")));
+            let d = found(lines, h["plainLyrics"].as_str().unwrap_or("").to_string());
+            if d.as_ref().map_or(false, has_words) { return Ok(d); }
+        }
+    }
     let base = format!("track_name={}&artist_name={}", enc(&clean(&c.title)), enc(&first_artist(&c.artist)));
     let mut u = format!("https://lrclib.net/api/get?{base}");
     if !c.album.is_empty() { u += &format!("&album_name={}", enc(&c.album)); }
@@ -147,6 +305,7 @@ async fn lyricsovh(c: &Ctx) -> Result<Option<Value>, String> {
 
 async fn run(st: &State, name: &str, c: &Ctx) -> Result<Option<Value>, String> {
     match name {
+        "lrcred" => lrcred(c).await,
         "lrclib" => lrclib(c).await,
         "netease" => netease(c).await,
         "youtube" => youtube(st, c).await,
@@ -178,11 +337,13 @@ fn pack(id: &str, repo: &Value, provider: &str, data: &Value) -> Value {
     if !repo["custom"].is_null() { available.push(json!({ "id": "custom", "name": "Sua letra", "synced": !repo["custom"]["synced"].is_null() })); }
     for p in ORDER {
         let c = &repo["cache"][p];
-        if !c.is_null() && c != "miss" { available.push(json!({ "id": p, "name": provider_name(p), "synced": !c["synced"].is_null() })); }
+        if !c.is_null() && c != "miss" { available.push(json!({ "id": p, "name": provider_name(p), "synced": !c["synced"].is_null(), "words": has_words(c) })); }
     }
     json!({
         "id": id, "provider": provider, "providerName": provider_name(provider), "synced": data["synced"], "text": data["plain"].as_str().unwrap_or(""),
         "offset": repo["offset"].as_f64().unwrap_or(0.0), "available": available,
+        // "palavra" = tempo real de cada palavra; "linha" = só a linha tem tempo e o app reparte
+        "timing": if has_words(data) { "palavra" } else if data["synced"].is_null() { "nenhum" } else { "linha" },
     })
 }
 
@@ -193,6 +354,12 @@ pub async fn get_lyrics(St(st): S, P(id): P<String>, Query(q): Query<HashMap<Str
     let mut repo = load(&st, &id);
     repo["meta"] = json!({ "title": c.title, "artist": c.artist, "album": c.album, "duration": c.duration });
     if !repo["cache"].is_object() { repo["cache"] = json!({}); }
+    // letra guardada antes do tempo por palavra: tenta as fontes novas e só troca o que conseguir baixar
+    let old = repo["cache"].clone();
+    if repo["v"].as_i64().unwrap_or(1) < FORMAT {
+        for p in ["lrcred", "lrclib"] { repo["cache"].as_object_mut().map(|o| o.remove(p)); }
+        if repo["chosen"] != "custom" { repo.as_object_mut().map(|o| o.remove("chosen")); }
+    }
     let chosen = s(&repo, "chosen");
 
     if (provider == "custom" || (provider.is_empty() && chosen == "custom")) && !repo["custom"].is_null() {
@@ -217,11 +384,17 @@ pub async fn get_lyrics(St(st): S, P(id): P<String>, Query(q): Query<HashMap<Str
     let order: Vec<&str> = ORDER.iter().copied().filter(|p| cfg[*p] != json!(false)).collect();
     let futs = order.iter().map(|p| fetch_one(&st, p, &c, &repo));
     let results = futures_join(futs).await;
+    let mut online = false;
     for (p, r) in order.iter().zip(results) {
-        if let Some(r) = r { store(&mut repo, p, &r); }
+        match r {
+            Some(r) => { online |= *p == "lrcred" || *p == "lrclib"; store(&mut repo, p, &r); }
+            None if !old[*p].is_null() => repo["cache"][*p] = old[*p].clone(), // sem internet: a antiga continua valendo
+            None => {}
+        }
     }
+    if online { repo["v"] = json!(FORMAT); }
     let good = |p: &&str| { let x = &repo["cache"][*p]; !x.is_null() && x != "miss" };
-    let pick = order.iter().find(|p| !repo["cache"][**p]["synced"].is_null() && good(p)).or_else(|| order.iter().find(|p| good(p))).copied();
+    let pick = order.iter().find(|p| good(p) && has_words(&repo["cache"][**p])).or_else(|| order.iter().find(|p| !repo["cache"][**p]["synced"].is_null() && good(p))).or_else(|| order.iter().find(|p| good(p))).copied();
     if let Some(p) = pick { repo["chosen"] = json!(p); }
     save(&st, &id, &repo);
     match pick {
@@ -238,7 +411,7 @@ pub async fn set_custom(St(st): S, P(id): P<String>, Json(b): Json<Value>) -> R 
     let mut repo = load(&st, &id);
     let raw = s(&b, "text").trim_start_matches('\u{feff}').to_string();
     if raw.len() > 400_000 { return Err(ApiErr("Arquivo grande demais para ser uma letra.".into())); }
-    let synced = parse_lrc(&raw);
+    let synced = trust(if raw.trim_start().starts_with("<") { parse_ttml(&raw) } else { parse_lrc(&raw) });
     static ANY: OnceLock<Regex> = OnceLock::new();
     let custom = if synced.len() > 3 {
         json!({ "synced": synced, "plain": synced.iter().map(|l| s(l, "text")).collect::<Vec<_>>().join("\n") })
@@ -288,7 +461,7 @@ pub async fn list_repo(St(st): S) -> R {
     out.sort_by_key(|x| -x["at"].as_i64().unwrap_or(0));
     Ok(Json(json!({
         "items": out,
-        "providers": { "lrclib": "LRCLIB", "netease": "NetEase", "youtube": "YouTube Music", "lyricsovh": "Lyrics.ovh" },
+        "providers": { "lrcred": "lrc.red", "lrclib": "LRCLIB", "netease": "NetEase", "youtube": "YouTube Music", "lyricsovh": "Lyrics.ovh" },
     })))
 }
 pub async fn clear_repo(St(st): S) -> R {
@@ -310,6 +483,17 @@ pub async fn clear_repo(St(st): S) -> R {
 fn lrc_ts(t: f64) -> String {
     format!("[{:02}:{:05.2}]", (t / 60.0).floor() as i64, t % 60.0)
 }
+/// Linhas em LRC; com tempo por palavra sai o formato estendido, que outros players também leem.
+pub fn to_lrc(lines: &[Value]) -> String {
+    let word = |x: &Value| lrc_ts(x.as_f64().unwrap_or(0.0)).replace('[', "<").replace(']', ">");
+    lines.iter().map(|l| {
+        let body = match l["words"].as_array() {
+            Some(ws) if !ws.is_empty() => ws.iter().map(|w| format!("{}{}", word(&w["t"]), s(w, "w"))).collect::<Vec<_>>().join(" ") + &word(&ws[ws.len() - 1]["e"]),
+            _ => s(l, "text"),
+        };
+        format!("{}{}\n", lrc_ts(l["t"].as_f64().unwrap_or(0.0)), body)
+    }).collect()
+}
 pub async fn export_repo(St(st): S) -> R {
     let out_dir = PathBuf::from(s(&st.cfg.lock().unwrap(), "downloadDir")).join("Letras");
     fs::create_dir_all(&out_dir).map_err(|e| ApiErr(e.to_string()))?;
@@ -323,7 +507,7 @@ pub async fn export_repo(St(st): S) -> R {
         if d.is_null() || d == "miss" { continue; }
         let (ext, data) = if let Some(sy) = d["synced"].as_array() {
             let mut t = format!("[ti:{}]\n[ar:{}]\n[al:{}]\n[by:Sonora]\n", s(&r["meta"], "title"), s(&r["meta"], "artist"), s(&r["meta"], "album"));
-            for l in sy { t += &format!("{}{}\n", lrc_ts(l["t"].as_f64().unwrap_or(0.0)), s(l, "text")); }
+            t += &to_lrc(sy);
             ("lrc", t)
         } else if let Some(t) = d["plain"].as_str().filter(|t| !t.is_empty()) { ("txt", t.to_string()) } else { continue };
         let stem = p.file_stem().unwrap().to_string_lossy().to_string();
@@ -332,4 +516,50 @@ pub async fn export_repo(St(st): S) -> R {
         if fs::write(out_dir.join(name), data).is_ok() { n += 1; }
     }
     Ok(Json(json!({ "exported": n, "dir": out_dir.to_string_lossy() })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ttml_junta_silabas_e_guarda_o_fim() {
+        let x = r#"<tt><body><p begin="1.0" end="3.0"><span begin="1.0" end="1.4">um</span> <span begin="1.5" end="1.8">do</span><span begin="1.8" end="2.2">is &amp;</span> <span begin="2.4" end="3.0">fim</span></p><p begin="1:02.5" end="1:03">só a linha</p></body></tt>"#;
+        let l = parse_ttml(x);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0]["text"], "um dois & fim");
+        assert_eq!(l[0]["words"][1], json!({ "w": "dois &", "t": 1.5, "e": 2.2 }));
+        assert_eq!(l[1]["t"], 62.5);
+        assert!(l[1]["words"].is_null());
+    }
+
+    #[test]
+    fn lyricsfile_sem_fim_usa_a_proxima_palavra() {
+        let y = "version: '1.0'\nlines:\n- text: 'oi tudo'\n  start_ms: 1000\n  end_ms: 2000\n  words:\n  - text: 'oi '\n    start_ms: 1000\n  - text: tudo\n    start_ms: 1400\n";
+        let l = parse_lyricsfile(y);
+        assert_eq!(l[0]["words"], json!([{ "w": "oi", "t": 1.0, "e": 1.4 }, { "w": "tudo", "t": 1.4, "e": 2.0 }]));
+    }
+
+    #[test]
+    fn lrc_estendido_vai_e_volta() {
+        let l = parse_lrc("[00:01.00]<00:01.00>um <00:01.50>dois<00:02.00>\n[00:03.00]linha comum\n[00:05.00][00:09.00]refrão");
+        assert_eq!(l.len(), 4);
+        assert_eq!(l[0]["text"], "um dois");
+        assert_eq!(l[0]["words"][1], json!({ "w": "dois", "t": 1.5, "e": 2.0 }));
+        assert_eq!(parse_lrc(&to_lrc(&l)), l);
+    }
+
+    #[test]
+    fn tempo_por_palavra_ruim_e_descartado() {
+        let w: Vec<Value> = (0..20).map(|i| json!({ "w": "a", "t": i as f64 * 0.01, "e": i as f64 * 0.01 })).collect();
+        assert!(!has_words(&json!({ "synced": trust(vec![json!({ "t": 0, "text": "a", "words": w })]) })));
+    }
+
+    #[test]
+    fn versao_errada_fica_de_fora() {
+        let c = Ctx { id: "x".into(), title: "Te Amar Demais".into(), artist: "Sodré".into(), album: String::new(), duration: 132.0 };
+        assert!(score(&c, "Te Amar Demais (Paused)", "Sodré", 131.97).is_some());
+        assert!(score(&c, "Te Amar Demais (Remix)", "Sodré", 139.0).is_none());
+        assert!(score(&c, "Outra Coisa", "Sodré", 132.0).is_none());
+    }
 }

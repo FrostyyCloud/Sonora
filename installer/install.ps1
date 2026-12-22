@@ -15,7 +15,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $zip = Join-Path $here 'Sonora.zip'
-$version = '5.0.0'
+$version = '5.5.0'
 $defaultDir = Join-Path $env:LOCALAPPDATA 'Programs\Sonora'
 $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sonora'
 

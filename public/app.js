@@ -2,6 +2,10 @@
 import { ui, setUI, resetUI, THEMES, GRADIENTS, SOLIDS, setAccentHSL, applyAccent, DEFAULTS, onUI, hadSavedUI } from './appearance.js';
 import { initModules } from './modules.js';
 import { initComunidade } from './comunidade.js';
+import { mountLyrics, LYRIC_STYLES, lyricStyle } from './lyric-styles.js';
+import { initPersonalizar } from './personalizar.js';
+import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
+import { initNovidades } from './novidades.js';
 const $ = (s, el = document) => el.querySelector(s);
 // Rodando na janela própria do Sonora (e não num navegador)? Ajusta a barra de cima para a barra de título nova.
 const IN_SHELL = !!window.sonoraShell?.isShell;
@@ -247,6 +251,7 @@ const routes = {
   library: renderLibrary,
   downloads: renderDownloads,
   settings: renderSettings,
+  personalizar: renderSettings,
   stats: renderStats,
   mypl: renderMyPlaylist,
 };
@@ -289,7 +294,7 @@ async function renderHome() {
   const greet = h < 5 ? 'Boa noite' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
   const filter = homeFilter;
   const keep = (it) => filter === 'all' || (filter === 'song' && it.kind === 'song') || it.kind === filter;
-  let html = `<div><h1 class="page-title">${greet}${me.exists ? ', ' + esc(me.name.split(' ')[0]) : ''}</h1>`;
+  let html = `<div class="home"><h1 class="page-title">${greet}${me.exists ? ', ' + esc(me.name.split(' ')[0]) : ''}</h1>`;
 
   if (ui.homeChips) {
     html += `<div class="chips">${[['all', 'Tudo'], ['playlist', 'Playlists'], ['album', 'Álbuns'], ['song', 'Músicas']]
@@ -297,20 +302,21 @@ async function renderHome() {
   }
 
   // Atalhos rápidos (como no Spotify): Favoritas, Baixadas, playlists suas e o que você ouviu por último.
-  if (ui.homeTiles && filter === 'all') {
+  if (filter === 'all') {
     const tiles = [];
     tiles.push(`<a class="tile" href="#/favorites"><span class="t-ph fav">${ICON.starFill}</span><span class="t-name">Favoritas</span><span class="t-play">${ICON.play}</span></a>`);
     for (const p of myPlaylists.slice(0, 2)) tiles.push(`<a class="tile" href="#/mypl/${esc(p.id)}"><span class="t-ph" style="overflow:hidden">${mosaicHTML(p)}</span><span class="t-name">${esc(p.title)}</span><span class="t-play">${ICON.play}</span></a>`);
     for (const t of recentList.slice(0, 8 - tiles.length)) { const key = reg(t); tiles.push(`<div class="tile" data-key="${esc(key)}"><img decoding="async" src="${esc(bigThumb(t.thumb, 120))}" alt=""><span class="t-name">${esc(t.title)}</span><span class="t-play">${ICON.play}</span></div>`); }
     if (tiles.length < 8) for (const it of data.sections[0]?.items.slice(0, 8 - tiles.length) || []) { const key = reg(it); tiles.push(`<div class="tile" data-key="${esc(key)}"><img decoding="async" src="${esc(bigThumb(it.thumb, 120))}" alt=""><span class="t-name">${esc(it.title)}</span><span class="t-play">${ICON.play}</span></div>`); }
-    html += `<div class="tiles">${tiles.join('')}</div>`;
+    html += `<div class="tiles" data-home="atalhos">${tiles.join('')}</div>`;
   }
 
   const shelf = (title, items, extra = '') => `<div class="shelf-head"><h2>${title}</h2><button data-expand>Mostrar tudo</button></div><div class="row ${extra}">${items}</div>`;
-  if (recentList.length && !ui.hideRecents && filter !== 'album' && filter !== 'playlist') {
-    html += shelf(`<a href="#/stats">Tocadas recentemente</a>`, recentList.map(cardHTML).join(''));
+  if (recentList.length && filter !== 'album' && filter !== 'playlist') {
+    html += `<section data-home="recentes">${shelf(`<a href="#/stats">Tocadas recentemente</a>`, recentList.map(cardHTML).join(''))}</section>`;
   }
-  if (filter === 'all' || filter === 'playlist') html += '<div id="mixes-slot"></div>'; // os mixes entram aqui, sem atrasar a tela
+  if (filter === 'all' || filter === 'playlist') html += '<div id="mixes-slot" data-home="mixes"></div>'; // os mixes entram aqui, sem atrasar a tela
+  html += '<section data-home="feed">';
   data.sections.forEach((sec, i) => {
     const items = sec.items.filter(keep);
     if (!items.length) return;
@@ -318,6 +324,7 @@ async function renderHome() {
     else if (items.every((x) => x.kind === 'song') && items.length <= 12 && filter === 'song') html += `<h2>${esc(sec.title)}</h2>` + trackList(items, { context: sec.title, compact: true });
     else html += shelf(esc(sec.title), items.map(cardHTML).join(''));
   });
+  html += '</section>';
   if (!data.sections.length) html += '<div class="empty">Nada por aqui ainda. Use a busca!</div>';
   view.innerHTML = html + '</div>';
   fillMixes();
@@ -515,25 +522,36 @@ function ytLibHTML(item) {
 
 // ---------- playlists próprias ----------
 let myPlaylists = [];
+let BIB = null; // biblioteca.js, ligado no fim do arquivo
 async function loadMyPlaylists() {
   try { myPlaylists = await api('/my-playlists'); } catch { myPlaylists = []; }
   renderLibList();
+  if (BIB) BIB.changed();
 }
 /** Lista da biblioteca na barra lateral (como no Spotify): Favoritas, Baixadas e suas playlists. */
 function renderLibList() {
   const box = $('#my-pls');
   if (!box) return;
   const { name, arg } = parseHash();
-  const item = (href, nav, art, title, sub, cls = '') => `<a class="lib-item ${cls}" href="${href}" ${nav ? `data-nav="${nav}"` : ''} title="${esc(title)}">${art}<span class="li-text"><span class="li-title">${esc(title)}</span><br><span class="li-sub">${esc(sub)}</span></span></a>`;
+  const item = (href, nav, art, title, sub, cls = '', extra = '') => `<a class="lib-item ${cls}" ${extra} href="${href}" ${nav ? `data-nav="${nav}"` : ''} title="${esc(title)}">${art}<span class="li-text"><span class="li-title">${esc(title)}</span><br><span class="li-sub">${esc(sub)}</span></span></a>`;
   const pendingDl = activeDownloads.filter((a) => a.status !== 'erro').length;
-  box.innerHTML = item('#/favorites', 'favorites', `<span class="li-art fav">${ICON.starFill}</span>`, 'Favoritas', `Playlist · ${favorites.size} músicas`) +
-    item('#/downloads', 'downloads', `<span class="li-art dl">${ICON.dl}</span>`, 'Baixadas', pendingDl ? `Baixando ${pendingDl}…` : `${downloaded.size} no PC`) +
-    (myPlaylists.length ? '<div class="lib-sep"></div>' : '') +
-    myPlaylists.map((p) => item(`#/mypl/${esc(p.id)}`, '', `<span class="li-art">${mosaicHTML({ ...p, thumbs: p.thumbs })}</span>`, p.title, `Playlist · ${p.count} músicas`, name === 'mypl' && arg === p.id ? 'active' : '')).join('') +
-    ytLibHTML(item) +
+  const g = libGroups(myPlaylists);
+  const show = (k) => g.filter === 'tudo' || g.filter === k;
+  const mine = (p) => item(`#/mypl/${esc(p.id)}`, '', `<span class="li-art">${mosaicHTML({ ...p, thumbs: p.thumbs })}</span>`, p.title, `Playlist · ${p.count} músicas`, name === 'mypl' && arg === p.id ? 'active' : '', `data-pl="${esc(p.id)}" draggable="true"`);
+  const chips = [['tudo', 'Tudo'], ['minhas', 'Minhas'], ...(ytLib.length ? [['yt', 'YouTube']] : []), ...(saved.length ? [['salvos', 'Salvos']] : [])];
+  const keep = box.scrollTop;
+  box.innerHTML = `<div class="lib-chips">${chips.map(([k, l]) => `<button class="chip ${g.filter === k ? 'active' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>` +
+    (g.filter !== 'tudo' ? '' : item('#/favorites', 'favorites', `<span class="li-art fav">${ICON.starFill}</span>`, 'Favoritas', `Playlist · ${favorites.size} músicas`) +
+    item('#/downloads', 'downloads', `<span class="li-art dl">${ICON.dl}</span>`, 'Baixadas', pendingDl ? `Baixando ${pendingDl}…` : `${downloaded.size} no PC`)) +
+    (!show('minhas') ? '' : (myPlaylists.length ? '<div class="lib-sep"></div>' : '') +
+      g.pins.map(mine).join('') +
+      g.folders.map((f) => `<button class="lib-item lib-folder ${f.open ? 'open' : ''}" data-folder="${esc(f.id)}" aria-expanded="${!!f.open}" title="${esc(f.name)}"><span class="li-art">${ICON.folder}</span><span class="li-text"><span class="li-title">${esc(f.name)}</span><br><span class="li-sub">Pasta · ${f.list.length} playlists</span></span></button>${f.open ? `<div class="lib-in">${f.list.map(mine).join('')}</div>` : ''}`).join('') +
+      g.rest.map(mine).join('')) +
+    (show('yt') ? ytLibHTML(item) : '') +
     // o que você salvou do YouTube Music: álbuns, playlists e artistas
-    (saved.length ? '<div class="lib-sep"></div>' : '') +
-    saved.map((s) => item(`#/${s.kind}/${esc(s.id)}`, '', `<span class="li-art ${s.kind === 'artist' ? 'round' : ''}">${s.thumb ? `<img loading="lazy" decoding="async" src="${esc(bigThumb(s.thumb, 120))}" alt="">` : ICON.music}</span>`, s.title, `${kindLabel[s.kind]}${s.subtitle && s.kind !== 'artist' ? ' · ' + s.subtitle : ''}`, name === s.kind && arg === s.id ? 'active' : '')).join('');
+    (saved.length && show('salvos') ? '<div class="lib-sep"></div>' : '') +
+    (show('salvos') ? saved : []).map((s) => item(`#/${s.kind}/${esc(s.id)}`, '', `<span class="li-art ${s.kind === 'artist' ? 'round' : ''}">${s.thumb ? `<img loading="lazy" decoding="async" src="${esc(bigThumb(s.thumb, 120))}" alt="">` : ICON.music}</span>`, s.title, `${kindLabel[s.kind]}${s.subtitle && s.kind !== 'artist' ? ' · ' + s.subtitle : ''}`, name === s.kind && arg === s.id ? 'active' : '')).join('');
+  box.scrollTop = keep;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name));
 }
 async function newPlaylist(tracks = []) {
@@ -689,6 +707,15 @@ function renderDownloadsInto(d) {
     ${d.done.length ? `<button class="btn primary" data-playall="${lk}">${ICON.play} Tocar</button><button class="btn" data-shuffleall="${lk}">${ICON.shuffle} Aleatório</button>` : ''}
     <button class="btn" id="open-folder">${ICON.folder} Abrir pasta</button>
     <span class="muted" style="font-size:13px">Formato: <b>${esc({ original: 'Original (sem perda)', flac: 'FLAC', mp3: 'MP3 320' }[cfg.format] || '')}</b> · tocam offline</span></div>`;
+  const bytes = d.done.reduce((n, x) => n + (x.size || 0), 0);
+  if (d.done.length) {
+    const top = [...d.done].sort((a, b) => (b.size || 0) - (a.size || 0)).slice(0, 5);
+    html += `<details class="dl-space"><summary><b>${sizeText(bytes)}</b> usados por ${d.done.length} músicas</summary><p class="muted">As que mais ocupam espaço:</p>${top.map((x) => `<div>${esc(x.title)} <span class="muted">${esc(x.artist)}, ${sizeText(x.size || 0)}</span></div>`).join('')}</details>`;
+  }
+  const busy = new Set(d.active.map((a) => a.id));
+  const gone = (d.missing || []).filter((x) => !busy.has(x.id));
+  if (gone.length) html += `<div class="setting dl-gone"><h3>${gone.length} música(s) sumiram da pasta</h3><p>O Sonora lembra delas, mas os arquivos não estão mais no PC. Baixar de novo usa a internet e pode demorar.</p>
+    <div class="inline"><button class="btn primary" id="dl-again">${ICON.dl} Baixar todas de novo</button><button class="btn" id="dl-list">Ver a lista</button></div><div id="dl-names" hidden>${gone.map((x) => `<div>${esc(x.title)} <span class="muted">${esc(x.artist || '')}</span></div>`).join('')}</div></div>`;
   if (d.active.length) {
     const failed = d.active.filter((a) => a.status === 'erro').length;
     html += `<div class="shelf-head"><h2>Baixando</h2>${failed ? '<button id="dl-clear-failed">Limpar com erro</button>' : ''}</div>` + d.active.map((a) => `<div class="dl-item"><img src="${esc(bigThumb(a.track.thumb, 120))}" alt="">
@@ -701,7 +728,13 @@ function renderDownloadsInto(d) {
       <div><span class="tag">${esc(x.codec)}${x.format === 'opus' || x.format === 'm4a' ? ' ' + x.bitrate + ' kbps' : ''}</span> <span class="tag">.${esc(x.format)}</span></div>
       <button class="icon-btn" data-rmdl="${esc(x.id)}" title="Apagar do PC">${ICON.x}</button></div>`).join('')
     : `<div class="empty">${ICON.dl}<div>Nada baixado ainda. Use o ícone de download ao lado de qualquer música.</div></div>`;
+  const openList = root.querySelector('#dl-names')?.hidden === false;
   root.innerHTML = html;
+  if ($('#dl-again')) {
+    $('#dl-names').hidden = !openList;
+    $('#dl-again').onclick = () => download(gone.map(fromDownload));
+    $('#dl-list').onclick = () => { $('#dl-names').hidden = !$('#dl-names').hidden; };
+  }
 }
 
 let accInfo = { loggedIn: false };
@@ -723,7 +756,7 @@ async function renderAccount() {
       ${me.exists ? `<a href="#/settings?c=perfil">${ICON.user} Meu perfil</a>` : `<button data-wz="create">${ICON.user} Criar conta local</button>`}
       <button data-open-accounts>${ICON.user} Trocar de conta…</button>
       <a href="#/settings?c=conta">${ICON.play2} YouTube Music: ${a.loggedIn ? 'conectado' : 'conectar'}</a>
-      <a href="#/settings?c=aparencia">${ICON.palette} Aparência e personalização</a>
+      <a href="#/personalizar">${ICON.palette} Personalizar</a>
       <a href="#/settings">${ICON.gear} Ajustes</a>
       <a href="#/stats">${ICON.chart} Replay</a>
       <a href="#/settings?c=creditos">${ICON.info} Créditos</a>
@@ -738,8 +771,8 @@ document.addEventListener('click', (e) => { if (!e.target.closest('#account')) d
 // Ajustes e personalização (categorias à esquerda, opções à direita)
 // ====================================================================
 const SET_CATS = [
-  ['perfil', 'Meu perfil', 'user'], ['aparencia', 'Aparência', 'palette'], ['reproducao', 'Reprodução', 'play2'], ['letras', 'Letras', 'lyrics'],
-  ['inicio', 'Início e biblioteca', 'home'], ['downloads', 'Downloads', 'dl'], ['conta', 'YouTube Music', 'link'],
+  ['perfil', 'Meu perfil', 'user'], ['reproducao', 'Reprodução', 'play2'], ['letras', 'Letras', 'lyrics'],
+  ['downloads', 'Downloads', 'dl'], ['conta', 'YouTube Music', 'link'],
   ['desempenho', 'Desempenho', 'bolt'], ['dados', 'Dados e backup', 'disk'], ['atalhos', 'Atalhos', 'keys'],
   ['creditos', 'Créditos', 'heart'], ['sobre', 'Sobre', 'info'],
 ];
@@ -749,62 +782,18 @@ const seg = (key, opts, cur) => `<div class="seg-inline" data-seg="${key}">${opt
 const row = (title, sub, control) => `<div class="sw-row"><div class="sw-text"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</div>${control}</div>`;
 
 async function renderSettings(_, params) {
-  const cat = params?.get('c') || 'aparencia';
+  const pers = location.hash.startsWith('#/personalizar') || params?.get('c') === 'aparencia';
+  const tab = PERS.tabOf(params);
+  const cat = pers ? 'aparencia' : params?.get('c') || 'perfil';
   loading();
   const [cfg, acc] = await Promise.all([api('/config'), api('/account')]);
   window.__cfg = cfg;
-  const nav = `<nav class="set-nav">${SET_CATS.map(([k, l, ic]) => `<a href="#/settings?c=${k}" class="${k === cat ? 'active' : ''}">${ICON[ic]}<span>${l}</span></a>`).join('')}</nav>`;
+  const nav = pers ? PERS.nav(tab) : `<nav class="set-nav">${SET_CATS.map(([k, l, ic]) => `<a href="#/settings?c=${k}" class="${k === cat ? 'active' : ''}">${ICON[ic]}<span>${l}</span></a>`).join('')}</nav>`;
   const hint = '<div class="live-hint">' + ICON.sliders + ' As mudanças aparecem na hora, no app inteiro.</div>';
   let body = '';
 
   if (cat === 'aparencia') {
-    const surf = [['liquid', 'Vidro líquido', 'Translúcido, com brilho nas bordas'], ['frosted', 'Fosco', 'Desfocado e opaco, com granulado'], ['opaque', 'Opaco', 'Sólido, sem transparência']];
-    const bgs = [['cover', 'Capa da música', 'Muda a cada faixa'], ['gradient', 'Degradê', 'Cores suaves'], ['image', 'Sua imagem', 'Papel de parede'], ['solid', 'Cor sólida', 'Uma cor só'], ['none', 'Preto', 'Sem fundo']];
-    const bgPreview = (k) => ({ cover: 'background:linear-gradient(135deg,#b45309,#7c2d12 60%,#1c1917)', gradient: `background:${(GRADIENTS[ui.bgGradient] || GRADIENTS.aurora)[1]}`, image: ui.bg === 'image' ? `background:url('/api/background?v=${ui.bgVersion}') center/cover, #222` : 'background:linear-gradient(135deg,#334155,#1e293b)', solid: `background:${ui.bgColor}`, none: 'background:#000' }[k]);
-    body = `${hint}${MOD.themesHTML()}
-    <div class="setting"><h3>Estilo das superfícies</h3><p>Como ficam os painéis, o player e os menus.</p>
-      <div class="choices">${surf.map(([k, l, s]) => `<button class="choice ${ui.surface === k ? 'sel' : ''}" data-surface="${k}"><div class="pv ${k}"><i></i></div><b>${l}</b><span>${s}</span></button>`).join('')}</div>
-      <div id="surface-opts">
-        ${sl('glass', 'Intensidade do desfoque', 'Quanto o vidro borra o que está atrás', 0, 100, 1, ui.glass, '%')}
-        ${sw('grain', 'Granulado no modo fosco', 'Textura sutil, como vidro jateado', ui.grain)}
-      </div></div>
-
-    <div class="setting"><h3>Fundo</h3><p>O que aparece atrás dos painéis.</p>
-      <div class="choices">${bgs.map(([k, l, s]) => `<button class="choice ${ui.bg === k ? 'sel' : ''}" data-bg="${k}"><div class="sw" style="${bgPreview(k)}"></div><b>${l}</b><span>${s}</span></button>`).join('')}</div>
-      ${ui.bg === 'gradient' ? `<div class="grad-choices">${Object.entries(GRADIENTS).map(([k, [n, g]]) => `<button data-grad="${k}" class="${ui.bgGradient === k ? 'sel' : ''}" style="background:${g}">${n}</button>`).join('')}</div>` : ''}
-      ${ui.bg === 'solid' ? `<div class="swatches">${SOLIDS.map((c) => `<button data-solid="${c}" class="${ui.bgColor.toLowerCase() === c ? 'sel' : ''}" style="background:${c}"></button>`).join('')}<label class="picker ${SOLIDS.includes(ui.bgColor.toLowerCase()) ? '' : 'sel'}" title="Outra cor"><input type="color" id="bg-color" value="${ui.bgColor}"></label></div>` : ''}
-      ${ui.bg === 'image' ? `<div class="bg-actions"><button class="btn primary" id="bg-upload">${ICON.upload} Escolher imagem…</button><button class="btn" id="bg-remove">${ICON.trash} Remover imagem</button><span class="muted" style="font-size:12.5px">JPG, PNG, WEBP ou GIF · até 20 MB</span></div>` : ''}
-      ${ui.bg !== 'none' && ui.bg !== 'solid' ? `<div style="margin-top:8px">
-        ${sl('bgDim', 'Escurecer o fundo', 'Mais escuro deixa o texto mais legível', 0, 90, 1, ui.bgDim, '%')}
-        ${ui.bg !== 'gradient' ? sl('bgBlur', 'Desfoque do fundo', '', 0, 140, 1, ui.bgBlur, ' px') : ''}</div>` : ''}
-    </div>
-
-    <div class="setting"><h3>Cor de destaque</h3><p>Botões, ícones, barras e realces.</p>
-      <div class="swatches">${Object.entries(THEMES).map(([n, c]) => `<button title="${n}" data-accent="${n}" class="${ui.accent === n ? 'sel' : ''}" style="background:${c}"></button>`).join('')}
-        <label class="picker ${ui.accent === 'Personalizada' ? 'sel' : ''}" title="Escolher outra cor"><input type="color" id="accent-custom" value="${ui.accentCustom}"></label>
-        <button title="Cor da capa (muda com cada música)" data-accent="Cor da capa" class="${ui.accent === 'Cor da capa' ? 'sel' : ''}" style="background:conic-gradient(from 90deg,#ff5f7e,#ffb340,#5fe07f,#4aa3ff,#c084fc,#ff5f7e)"></button></div>
-      <p style="margin:12px 0 0;font-size:12.5px;color:var(--muted)">A última bolinha segue a cor da capa da música que está tocando.</p></div>
-
-    <div class="setting"><h3>Formas e espaçamento</h3>
-      ${row('Arredondamento', 'Cantos dos painéis, capas e botões', seg('round', [['reto', 'Reto'], ['media', 'Médio'], ['redondo', 'Redondo']], ui.round))}
-      ${row('Densidade das listas', 'Altura das linhas das músicas', seg('density', [['compacto', 'Compacta'], ['normal', 'Normal'], ['confortavel', 'Confortável']], ui.density))}
-      ${sl('cardSize', 'Tamanho dos cartões', 'Capas de álbuns e playlists', 130, 240, 5, ui.cardSize, ' px')}</div>
-
-    <div class="setting"><h3>Layout</h3>
-      ${row('Barra lateral', 'Menu e biblioteca', seg('sidebar', [['full', 'Completa'], ['compact', 'Só ícones']], ui.sidebar))}
-      ${row('Barra do player', 'Fixa embaixo ou flutuando sobre o conteúdo', seg('player', [['docked', 'Fixa'], ['floating', 'Flutuante']], ui.player))}</div>
-
-    <div class="setting"><h3>Letras</h3>
-      ${sw('lyricsAuto', 'Ajustar a letra automaticamente', 'Adapta o tamanho ao tamanho da janela e compensa o atraso do seu fone/caixa de som para a letra ficar no tempo certo.', ui.lyricsAuto)}
-      ${sl('lyricsSize', 'Tamanho da letra', 'Na tela cheia', 70, 150, 5, ui.lyricsSize, '%')}
-      ${sw('lyricsBlur', 'Desfocar as linhas que não estão tocando', 'Foco só na linha atual, como no Apple Music', ui.lyricsBlur)}</div>
-
-    <div class="setting"><h3>Fonte e movimento</h3>
-      ${row('Fonte', '', seg('font', [['padrao', 'Padrão (Inter)'], ['pesada', 'Pesada (Legacy)'], ['sistema', 'Do Windows']], ui.font))}
-      ${sw('reduceMotion', 'Reduzir animações', 'Menos movimento nas telas e transições', ui.reduceMotion)}
-      ${sw('reduceBlur', 'Reduzir desfoque', 'Deixa o app mais leve em PCs fracos (desliga o vidro)', ui.reduceBlur)}</div>
-
-    <div class="setting"><h3>Restaurar</h3><p>Volta todas as opções de aparência ao padrão.</p><button class="btn" id="ui-reset">Restaurar aparência</button></div>`;
+    body = PERS.body(tab);
   }
 
   if (cat === 'reproducao') {
@@ -818,13 +807,6 @@ async function renderSettings(_, params) {
     <div class="setting"><h3>Qualidade do áudio</h3><p>O YouTube Music entrega no máximo Opus ~160 kbps (ou AAC 256 kbps com Premium). O app sempre escolhe a melhor qualidade disponível.</p></div>`;
   }
 
-  if (cat === 'inicio') {
-    body = `${hint}<div class="setting"><h3>Início</h3>
-      ${row('Página inicial', 'Onde o app abre', seg('startPage', [['home', 'Início'], ['search', 'Explorar'], ['library', 'Biblioteca'], ['stats', 'Replay'], ['favorites', 'Favoritas']], ui.startPage))}
-      ${sw('homeChips', 'Filtros no topo do Início', 'Tudo, Playlists, Álbuns e Músicas', ui.homeChips)}
-      ${sw('homeTiles', 'Atalhos rápidos', 'Grade de acesso rápido com Favoritas, playlists e o que você ouviu por último', ui.homeTiles)}
-      ${sw('hideRecents', 'Esconder “Tocadas recentemente”', '', ui.hideRecents)}</div>`;
-  }
 
   if (cat === 'downloads') {
     body = `<div class="setting"><h3>Formato dos downloads</h3>
@@ -894,11 +876,11 @@ async function renderSettings(_, params) {
   if (cat === 'letras') {
     const repo = await api('/lyrics-repo').catch(() => ({ items: [], providers: {} }));
     const lp = cfg.lyricsProviders || {};
-    body = `<div class="setting"><h3>De onde vêm as letras</h3><p>O app procura em todos os provedores ligados e fica com a melhor letra (sincronizada primeiro). Dá para trocar a fonte de uma música na tela cheia.</p>
-        ${[['lrclib', 'LRCLIB', 'Letras sincronizadas, banco aberto e gratuito'], ['netease', 'NetEase', 'Muitas letras sincronizadas, inclusive de músicas internacionais'], ['youtube', 'YouTube Music', 'Letra simples, direto do YouTube Music'], ['lyricsovh', 'Lyrics.ovh', 'Letra simples, banco aberto']]
+    body = `<div class="setting"><h3>De onde vêm as letras</h3><p>O app procura em todos os provedores ligados e fica com a melhor letra (tempo por palavra primeiro, depois tempo por linha). Dá para trocar a fonte de uma música na tela cheia.</p>
+        ${[['lrcred', 'lrc.red', 'Tempo real de cada palavra, em muitas músicas'], ['lrclib', 'LRCLIB', 'Letras sincronizadas, banco aberto e gratuito'], ['netease', 'NetEase', 'Muitas letras sincronizadas, inclusive de músicas internacionais'], ['youtube', 'YouTube Music', 'Letra simples, direto do YouTube Music'], ['lyricsovh', 'Lyrics.ovh', 'Letra simples, banco aberto']]
           .map(([k, n, d]) => sw('lp-' + k, n, d, lp[k] !== false)).join('')}</div>
       <div class="setting"><h3>Sincronia</h3>
-        ${sl('lyricsDelay', 'Atraso global da letra', 'Se a letra sempre aparece cedo ou tarde demais no seu PC, ajuste aqui. Cada música também tem seu ajuste na tela cheia.', -1500, 1500, 50, cfg.lyricsDelay || 0, ' ms')}</div>
+        ${sl('lyricsDelay', 'Adiantar a letra em todas as músicas', 'Número positivo mostra a letra mais cedo, negativo mais tarde. Cada música também tem o seu ajuste na tela da letra.', -1500, 1500, 50, cfg.lyricsDelay || 0, ' ms')}</div>
       <div class="setting"><h3>Repositório de letras</h3><p>${repo.items.length ? `<b>${repo.items.length}</b> letras salvas neste PC (abrem na hora e funcionam sem internet).` : 'Nenhuma letra salva ainda. Elas são guardadas aqui conforme você ouve.'}</p>
         ${sw('saveLrc', 'Gravar um .lrc ao lado de cada música baixada', 'Outros players também mostram a letra sincronizada', cfg.saveLrc !== false)}
         <div class="inline" style="margin-top:10px"><button class="btn" id="lr-export">${ICON.dl} Exportar todas para a pasta de downloads</button><button class="btn" id="lr-clear">${ICON.trash} Limpar repositório</button></div>
@@ -906,7 +888,7 @@ async function renderSettings(_, params) {
   }
 
   if (cat === 'desempenho') {
-    body = `<div class="setting"><h3>Modo de desempenho</h3><p>Escolha entre o visual mais bonito e o app mais leve. Você ainda pode ajustar cada detalhe em Aparência.</p>
+    body = `<div class="setting"><h3>Modo de desempenho</h3><p>Escolha entre o visual mais bonito e o app mais leve. Você ainda pode ajustar cada detalhe em Personalizar.</p>
       <div class="choices">${[['bonito', 'Bonito', 'Vidro líquido, animações e fundo da capa'], ['equilibrado', 'Equilibrado', 'Vidro fosco, menos desfoque'], ['leve', 'Leve', 'Opaco, sem desfoque e sem animações']]
         .map(([k, n, d]) => `<button class="choice" data-perf="${k}"><div class="pv ${k === 'bonito' ? 'liquid' : k === 'equilibrado' ? 'frosted' : 'opaque'}"><i></i></div><b>${n}</b><span>${d}</span></button>`).join('')}</div></div>
       <div class="setting"><h3>Ajustes finos</h3>
@@ -920,7 +902,7 @@ async function renderSettings(_, params) {
   if (cat === 'creditos') body = creditsHTML();
   if (cat === 'sobre') body = MOD.aboutBeta() + body;
 
-  view.innerHTML = `<div><h1 class="page-title">${cat === 'creditos' ? 'Créditos' : 'Ajustes'}</h1><div class="settings-wrap">${nav}<div class="settings">${body}</div></div></div>`;
+  view.innerHTML = `<div><h1 class="page-title">${pers ? 'Personalizar' : cat === 'creditos' ? 'Créditos' : 'Ajustes'}</h1><div class="settings-wrap">${nav}<div class="settings">${body}</div></div></div>`;
   wireSettings(cat, cfg);
   wireSettingsExtra(cat, cfg);
   if (MOD.isNewCat(cat)) MOD.renderCat(cat, view.querySelector('.settings'), cfg);
@@ -968,13 +950,13 @@ function wireSettingsExtra(cat, cfg) {
   }
 
   if (cat === 'letras') {
-    for (const p of ['lrclib', 'netease', 'youtube', 'lyricsovh']) {
+    for (const p of ['lrcred', 'lrclib', 'netease', 'youtube', 'lyricsovh']) {
       root.querySelector('#lp-' + p)?.addEventListener('change', (e) => { const lp = { ...(window.__cfg.lyricsProviders || {}), [p]: e.target.checked }; save({ lyricsProviders: lp }); });
     }
     root.querySelector('#saveLrc')?.addEventListener('change', (e) => save({ saveLrc: e.target.checked }));
     const d = root.querySelector('#lyricsDelay');
     if (d) {
-      d.oninput = () => { root.querySelector('#lyricsDelay-v').textContent = d.value + ' ms'; window.__cfg.lyricsDelay = Number(d.value); lyr.active = -2; };
+      d.oninput = () => { root.querySelector('#lyricsDelay-v').textContent = d.value + ' ms'; window.__cfg.lyricsDelay = Number(d.value); };
       d.onchange = () => save({ lyricsDelay: Number(d.value) });
     }
     root.querySelector('#lr-export')?.addEventListener('click', async () => { const r = await api('/lyrics-repo/export', { method: 'POST' }); toast(`${r.exported} letras exportadas para ${r.dir}`); });
@@ -984,7 +966,7 @@ function wireSettingsExtra(cat, cfg) {
     });
   }
 
-  if (cat === 'aparencia') MOD.wireThemes(root, reload);
+  if (cat === 'aparencia') PERS.wire(PERS.tabOf(new URLSearchParams(location.hash.split('?')[1] || '')), root, reload);
 
   if (cat === 'desempenho') {
     root.querySelectorAll('[data-perf]').forEach((b) => b.onclick = () => {
@@ -1138,7 +1120,7 @@ function wireSettings(cat, cfg) {
   const root = view.querySelector('.settings');
   const reload = () => renderSettings(null, new URLSearchParams(location.hash.split('?')[1] || ''));
   const save = async (patch) => { window.__cfg = await api('/config', { method: 'POST', body: patch }); player.normalize = window.__cfg.normalize; player.applyVolume(); toast('Salvo'); };
-  const toggles = { pulse: 'check', pulseAmt: 'range', glass: 'range', grain: 'check', bgDim: 'range', bgBlur: 'range', cardSize: 'range', lyricsSize: 'range', lyricsAuto: 'check', lyricsBlur: 'check', reduceMotion: 'check', reduceBlur: 'check', homeChips: 'check', homeTiles: 'check', hideRecents: 'check', autoplay: 'check', autoPerf: 'check', notifyTrack: 'check' };
+  const toggles = { pulse: 'check', pulseAmt: 'range', glass: 'range', grain: 'check', bgDim: 'range', bgBlur: 'range', cardSize: 'range', lyricsSize: 'range', lyricsAuto: 'check', lyricsBlur: 'check', reduceMotion: 'check', reduceBlur: 'check', homeChips: 'check', homeTiles: 'check', hideRecents: 'check', autoplay: 'check', autoPerf: 'check', notifyTrack: 'check', playerSize: 'range', textSize: 'range', fpBlur: 'range', fpLight: 'range', queueCover: 'check' };
 
   // controles que mudam uma opção de aparência
   for (const [id, kind] of Object.entries(toggles)) {
@@ -1148,7 +1130,7 @@ function wireSettings(cat, cfg) {
       const v = kind === 'check' ? el.checked : Number(el.value);
       setUI({ [id]: v });
       const out = root.querySelector('#' + id + '-v');
-      if (out) out.textContent = el.value + ({ pulseAmt: '%', glass: '%', bgDim: '%', lyricsSize: '%', bgBlur: ' px', cardSize: ' px' }[id] || '');
+      if (out) out.textContent = el.value + ({ pulseAmt: '%', glass: '%', bgDim: '%', lyricsSize: '%', bgBlur: ' px', cardSize: ' px', playerSize: ' px', fpBlur: ' px', textSize: '%', fpLight: '%' }[id] || '');
     };
   }
   root.querySelectorAll('[data-seg]').forEach((g) => g.onclick = (e) => {
@@ -1375,7 +1357,7 @@ const player = {
     $('#fp-title').textContent = t.title;
     $('#fp-artist').innerHTML = artistLinks(t);
     $('#fp-art').src = big;
-    $('#fp-bg').src = bigThumb(t.thumb, 60) || '';
+    $('#fp-bg').src = bigThumb(t.thumb, 226) || '';
     $('#fp-context').textContent = this.context ? `Tocando de ${this.context}` : 'Tocando agora';
     const amb = $('#ambient-img');
     if (t.thumb) { amb.classList.remove('on'); amb.onload = () => amb.classList.add('on'); amb.src = bigThumb(t.thumb, 60); }
@@ -1447,6 +1429,7 @@ function setPlayIcons(playing) {
   $('#play').innerHTML = (playing ? ICON.pause : ICON.play).replace('<svg', '<svg id="play-icon"');
   $('#fp-play').innerHTML = playing ? ICON.pause : ICON.play;
   $('#fp').classList.toggle('paused', !playing);
+  document.body.classList.toggle('playing', !!playing);
 }
 setPlayIcons(false);
 
@@ -1455,12 +1438,36 @@ audio.addEventListener('waiting', () => $('#play').classList.add('loading'));
 audio.addEventListener('play', () => setPlayIcons(true));
 audio.addEventListener('pause', () => { setPlayIcons(false); $('#play').classList.remove('loading'); player.save(); });
 audio.addEventListener('ended', () => player.next(true));
-audio.addEventListener('error', () => {
+let failsInRow = 0;
+audio.addEventListener('playing', () => { failsInRow = 0; });
+audio.addEventListener('error', async () => {
   $('#play').classList.remove('loading');
-  if (!player.current || !audio.src) return;
-  toast('Não deu para tocar esta música, pulando…');
+  const t = player.current;
+  if (!t || !audio.src) return;
+  let why = '';
+  try { await api('/source/' + t.id); } catch (e) { why = e.message; }
+  if (player.current?.id !== t.id) return;
+  const asked = /bot|sign in|login|403|bloquead/i.test(why);
+  // o YouTube recusou: pular a fila inteira só pioraria, então paramos e dizemos o que houve
+  if (asked || ++failsInRow >= 3 || !navigator.onLine) {
+    failsInRow = 0;
+    showPlayError(!navigator.onLine ? 'Sem internet. As músicas baixadas continuam tocando.' : asked ? 'O YouTube recusou tocar esta música agora. Costuma passar sozinho depois de um tempo.' : 'Várias músicas seguidas não tocaram. Veja a internet e tente de novo.');
+    return;
+  }
+  toast('Não deu para tocar esta música, indo para a próxima');
   setTimeout(() => player.next(true), 1200);
 });
+function showPlayError(msg) {
+  document.getElementById('play-error')?.remove();
+  const d = document.createElement('div');
+  d.id = 'play-error';
+  d.setAttribute('role', 'alert');
+  d.innerHTML = `<span>${esc(msg)}</span><button data-r>Tentar de novo</button><a href="#/downloads">Ver as baixadas</a><button data-x aria-label="Fechar">${ICON.x}</button>`;
+  d.querySelector('[data-r]').onclick = () => { d.remove(); player.load(true); };
+  d.querySelector('[data-x]').onclick = d.querySelector('a').onclick = () => d.remove();
+  document.body.append(d);
+}
+audio.addEventListener('playing', () => document.getElementById('play-error')?.remove());
 
 const seekSliders = [$('#seek'), $('#fp-seek')].map((el) => makeSlider(el, {
   onInput: (f) => { const d = audio.duration || 0; $('#t-cur').textContent = $('#fp-cur').textContent = fmtTime(f * d); },
@@ -1479,7 +1486,7 @@ audio.addEventListener('timeupdate', () => {
   }
   $('#t-dur').textContent = fmtTime(d);
   $('#fp-rem').textContent = '-' + fmtTime(d - c);
-  syncLyrics(c);
+  if (audio.paused) syncLyrics();
   if ('mediaSession' in navigator && d && isFinite(d)) {
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch {}
   }
@@ -1507,7 +1514,7 @@ if ('mediaSession' in navigator) {
 }
 
 // ---------- letras (sincronizadas, palavra por palavra) ----------
-let lyr = { id: null, synced: null, text: '', source: '', active: -1, offset: 0, available: [], provider: '' };
+let lyr = { id: null, synced: null, text: '', source: '', active: -1, offset: 0, available: [], provider: '', timing: '' };
 
 async function loadLyrics(t, { provider, force } = {}) {
   if (lyr.id === t.id && !provider && !force) return;
@@ -1521,7 +1528,7 @@ async function loadLyrics(t, { provider, force } = {}) {
     Object.assign(lyr, {
       synced: l?.synced ? buildWordTimes(l.synced, t.duration || audio.duration) : null,
       text: l?.text || '', provider: l?.provider || '', source: l?.providerName || '',
-      offset: l?.offset || 0, available: l?.available || [], loading: false,
+      offset: l?.offset || 0, available: l?.available || [], timing: l?.timing || '', loading: false,
     });
   } catch { lyr.loading = false; }
   renderLyrics();
@@ -1531,29 +1538,34 @@ async function loadLyrics(t, { provider, force } = {}) {
 const syllables = (w) => (w.toLowerCase().match(/[aeiouyáàâãäéèêëíìîïóòôõöúùûü]+/g)?.length || 1) + (/[,.;:!?…]$/.test(w) ? 0.45 : 0);
 
 /**
- * Os provedores só dão o tempo de cada linha. Para acender palavra por palavra (como no BitChord),
- * dividimos o tempo da linha entre as palavras pelo número de sílabas. Se a pausa até a próxima
- * linha for longa (trecho instrumental), a linha dura só o tempo de cantar e criamos uma "pausa"
- * com os três pontinhos.
+ * Quando a fonte traz o tempo de cada palavra, ele é usado como veio. Quando só há o tempo da
+ * linha, dividimos esse tempo entre as palavras pelo número de sílabas (é uma estimativa, e a
+ * tela avisa). Pausas longas viram os três pontinhos.
  */
 function buildWordTimes(lines, duration) {
   const out = [];
   lines.forEach((l, i) => {
     const next = lines[i + 1]?.t ?? (duration || l.t + 8);
     const gap = Math.max(0.3, next - l.t);
-    if (!l.text) { out.push({ ...l, gapEnd: next }); return; }
-    const words = l.text.split(/\s+/).filter(Boolean);
-    const weights = words.map(syllables);
-    const total = weights.reduce((a, b) => a + b, 0);
-    const sing = total * 0.3 + 0.7;
-    const span = Math.max(0.5, gap <= sing + 2 ? gap - 0.06 : sing);
-    let acc = 0;
-    out.push({
-      ...l, end: l.t + span,
-      words: words.map((w, j) => { const start = l.t + (acc / total) * span; const dur = (weights[j] / total) * span; acc += weights[j]; return { w, start, dur }; }),
-    });
-    if (gap - span > 5 && lines[i + 1]) out.push({ t: l.t + span + 0.4, text: '', gapEnd: next, synthetic: true });
+    if (!l.text) { out.push({ t: l.t, text: '', gapEnd: next }); return; }
+    let words, end;
+    if (l.words?.length) {
+      words = l.words.map((w) => ({ w: w.w, start: w.t, dur: Math.max(0.05, w.e - w.t) }));
+      end = Math.max(l.e || 0, words.at(-1).start + words.at(-1).dur);
+    } else {
+      const ws = l.text.split(/\s+/).filter(Boolean);
+      const weights = ws.map(syllables);
+      const total = weights.reduce((a, b) => a + b, 0);
+      const sing = total * 0.3 + 0.7;
+      const span = Math.max(0.5, l.e > l.t ? Math.min(l.e - l.t, gap) : gap <= sing + 2 ? gap - 0.06 : sing);
+      let acc = 0;
+      words = ws.map((w, j) => { const start = l.t + (acc / total) * span; const dur = (weights[j] / total) * span; acc += weights[j]; return { w, start, dur }; });
+      end = l.t + span;
+    }
+    out.push({ t: Math.min(l.t, words[0].start), end, text: l.text, words });
+    if (next - end > 5 && lines[i + 1]) out.push({ t: end + 0.4, text: '', gapEnd: next });
   });
+  if (out[0]?.t > 5) out.unshift({ t: 0, text: '', gapEnd: out[0].t });
   return out;
 }
 
@@ -1561,52 +1573,93 @@ function buildWordTimes(lines, duration) {
 const outLatency = () => { try { return ui.lyricsAuto && actx ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
 const lyrDelay = () => ((window.__cfg?.lyricsDelay || 0) / 1000) + (lyr.offset || 0) - outLatency();
 
-// Ajuste automático do tamanho: a letra se adapta à largura/altura da tela
-function fitLyrics() {
-  const box = $('#fp-lyrics');
-  if (!box) return;
-  let k = 1;
-  if (ui.lyricsAuto) {
-    const w = box.clientWidth || 700, h = box.clientHeight || 600;
-    k = Math.max(0.72, Math.min(1.3, Math.min(w / 720, h / 560)));
-    const longest = lyr.synced ? lyr.synced.reduce((m, l) => Math.max(m, l.text?.length || 0), 0) : 0;
-    if (longest > 48) k *= Math.max(0.85, 48 / longest + 0.1); // linhas muito longas: um pouco menor
-  }
-  document.documentElement.style.setProperty('--lyrics-fit', k.toFixed(3));
-}
-new ResizeObserver(() => fitLyrics()).observe(document.body);
-onUI(() => fitLyrics());
 // depois de pular na música, a letra reencontra o trecho na hora
-audio.addEventListener('seeked', () => { lyr.active = -2; syncLyrics(audio.currentTime, true); });
+audio.addEventListener('seeked', () => { clock.at = -1; syncLyrics(); });
 
+let lyrView = null, lyrKey = '';
 function renderLyrics() {
   const box = $('#fp-lyrics');
   if (!box) return;
+  lyrView?.destroy();
+  lyrView = null;
+  $('#fp').classList.toggle('no-sync', !lyr.synced);
+  $('#fp').dataset.ls = lyr.synced ? lyricStyle(ui.lyricsStyle) : '';
+  document.querySelectorAll('[data-lystyle]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.lystyle === lyricStyle(ui.lyricsStyle)));
   if (lyr.loading) { box.innerHTML = '<div class="fp-empty"><div class="spinner"></div></div>'; return; }
-  fitLyrics();
   const tools = lyr.synced || lyr.text ? lyricTools() : '';
   if (lyr.synced) {
-    box.innerHTML = `<div class="lyrics-scroll">${lyr.synced.map((l, k) => l.text
-      ? `<div class="lyric-line" data-k="${k}" data-t="${l.t}">${l.words.map((w, j) => `<span class="w" data-j="${j}">${esc(w.w)}</span>`).join(' ')}</div>`
-      : `<div class="lyric-line gap" data-k="${k}" data-t="${l.t}"><i style="--n:0"></i><i style="--n:1"></i><i style="--n:2"></i></div>`).join('')}<div class="lyrics-src">${esc(lyr.source)}</div></div>${tools}`;
-    lyr.active = -2;
-    syncLyrics(audio.currentTime, true);
+    box.innerHTML = '<div class="ly-stage"></div>' + tools;
+    if ($('#fp').hidden) return; // monta quando a tela abrir
+    lyrView = mountLyrics(box.firstChild, {
+      lines: lyr.synced, style: ui.lyricsStyle, scale: ui.lyricsSize / 100, cover: bigThumb(lyr.track?.thumb, 544),
+      seek: (t) => { audio.currentTime = Math.max(0, t - lyrDelay()); if (audio.paused) player.toggle(); },
+    });
+    syncLyrics();
   } else if (lyr.text) {
-    box.innerHTML = `<div class="lyrics-scroll"><div class="lyrics-plain">${esc(lyr.text)}</div><div class="lyrics-src">${esc(lyr.source)} · esta letra não é sincronizada</div></div>${tools}`;
+    box.innerHTML = `<div class="lyrics-scroll"><div class="lyrics-plain">${esc(lyr.text)}</div><div class="lyrics-src">${esc(lyr.source)}. Esta letra não tem tempo, então ela não acompanha a música.</div></div>${tools}`;
   } else {
-    box.innerHTML = `<div class="fp-empty"><div>Letra não encontrada para esta música.<br><span class="muted" style="font-size:14px">Você pode importar um arquivo .lrc ou .txt seu.</span><br><button class="btn" id="lyr-import" style="margin-top:14px">${ICON.upload} Importar letra</button></div></div>`;
+    box.innerHTML = `<div class="fp-empty"><div>Letra não encontrada para esta música.<br><span class="muted" style="font-size:14px">Você pode importar um arquivo .lrc, .ttml ou .txt seu.</span><br><button class="btn" id="lyr-import" style="margin-top:14px">${ICON.upload} Importar letra</button></div></div>`;
   }
 }
+onUI(() => {
+  const k = [ui.lyricsStyle, ui.lyricsSize, ui.lyricsAlign, ui.font, ui.reduceMotion].join('|');
+  if (k === lyrKey) return;
+  lyrKey = k;
+  if (!$('#fp').hidden) renderLyrics();
+});
+$('#fp-styles').innerHTML = Object.entries(LYRIC_STYLES).map(([k, [n, d]]) => `<button data-lystyle="${k}" title="${d}">${n}</button>`).join('');
+$('#fp-styles').onclick = (e) => { const b = e.target.closest('[data-lystyle]'); if (b) setUI({ lyricsStyle: b.dataset.lystyle }); };
+
+// ---- bater o tempo: a pessoa aperta quando ouve a linha começar e o app acerta a sincronia ----
+function tapSync() {
+  const t = player.current;
+  const box = $('#fp-lyrics');
+  if (!t || !lyr.synced || box.querySelector('.tap-sync')) return;
+  const sung = lyr.synced.filter((l) => l.words);
+  const hits = [];
+  const p = document.createElement('div');
+  p.className = 'tap-sync';
+  box.append(p);
+  let target = null;
+  const pick = () => {
+    const now = audio.currentTime + lyrDelay();
+    target = sung.find((l, i) => l.t > now + 1.2 && (i === 0 || l.t - sung[i - 1].t > 1.4));
+    p.innerHTML = target
+      ? `<p>Aperte quando ouvir esta linha começar (${hits.length + 1} de 3)</p><b>${esc(target.text)}</b><button class="go">Começou agora</button><button class="no">Cancelar</button>`
+      : '<p>Não há mais linhas daqui para a frente. Volte a música um pouco e tente de novo.</p><button class="no">Fechar</button>';
+    p.querySelector('.no').onclick = () => p.remove();
+    p.querySelector('.go')?.addEventListener('click', hit);
+  };
+  const hit = async () => {
+    // 0,08 s é o atraso normal de quem aperta um botão ao ouvir
+    hits.push(target.t - (audio.currentTime - outLatency() + (window.__cfg?.lyricsDelay || 0) / 1000) + 0.08);
+    if (hits.length < 3) return pick();
+    p.remove();
+    await setLyrOffset(t, hits.sort((a, b) => a - b)[1]);
+    toast('Pronto, a letra desta música foi acertada');
+  };
+  if (audio.paused) player.toggle();
+  pick();
+}
+async function setLyrOffset(t, v) {
+  v = Math.round(Math.max(-10, Math.min(10, v)) * 100) / 100;
+  lyr.offset = v;
+  await api(`/lyrics/${t.id}/offset`, { method: 'POST', body: { offset: v } });
+  const b = $('#fp-lyrics [data-lt="resetsync"]');
+  if (b) b.textContent = offLabel(v);
+  syncLyrics();
+}
+const offLabel = (v) => (v ? `${Math.abs(v).toFixed(1).replace('.', ',')} s ${v > 0 ? 'antes' : 'depois'}` : 'no tempo');
 
 /** Barrinha com ajustes da letra (aparece ao passar o mouse). */
 function lyricTools() {
   const off = lyr.offset || 0;
-  const opts = lyr.available.map((a) => `<option value="${esc(a.id)}" ${a.id === lyr.provider ? 'selected' : ''}>${esc(a.name)}${a.synced ? ' ♪' : ''}</option>`).join('');
-  const more = ['lrclib', 'netease', 'youtube', 'lyricsovh'].filter((p) => !lyr.available.some((a) => a.id === p))
-    .map((p) => `<option value="${p}">${{ lrclib: 'LRCLIB', netease: 'NetEase', youtube: 'YouTube Music', lyricsovh: 'Lyrics.ovh' }[p]} (buscar)</option>`).join('');
+  const opts = lyr.available.map((a) => `<option value="${esc(a.id)}" ${a.id === lyr.provider ? 'selected' : ''}>${esc(a.name)}${a.words ? ' (por palavra)' : a.synced ? ' (por linha)' : ''}</option>`).join('');
+  const more = ['lrcred', 'lrclib', 'netease', 'youtube', 'lyricsovh'].filter((p) => !lyr.available.some((a) => a.id === p))
+    .map((p) => `<option value="${p}">${{ lrcred: 'lrc.red', lrclib: 'LRCLIB', netease: 'NetEase', youtube: 'YouTube Music', lyricsovh: 'Lyrics.ovh' }[p]} (buscar)</option>`).join('');
   return `<div class="lyr-tools">
     <button data-lt="smaller" title="Letra menor">A−</button><button data-lt="bigger" title="Letra maior">A+</button>
-    ${lyr.synced ? `<span class="sep"></span><button data-lt="earlier" title="Letra aparece mais cedo (−0,1 s no atraso)">−</button><button data-lt="resetsync" class="val" title="Ajuste de sincronia desta música">${off > 0 ? '+' : ''}${off.toFixed(1)} s</button><button data-lt="later" title="Letra aparece mais tarde">+</button>` : ''}
+    ${lyr.synced ? `<span class="sep"></span><button data-lt="earlier" title="Mostrar a letra 0,1 s mais cedo">Mais cedo</button><button data-lt="resetsync" class="val" title="Voltar ao tempo original">${offLabel(off)}</button><button data-lt="later" title="Mostrar a letra 0,1 s mais tarde">Mais tarde</button><button data-lt="tap" title="Aperte no ritmo e o app acerta sozinho">Bater o tempo</button><span class="sep"></span><span class="lyr-badge">${lyr.timing === 'palavra' ? 'Tempo real' : 'Tempo estimado'}</span>` : ''}
     <span class="sep"></span>
     <select data-lt="provider" title="De onde vem a letra">${opts}${more}</select>
     <button data-lt="import" title="Usar um arquivo .lrc ou .txt seu">${ICON.upload}</button>
@@ -1620,7 +1673,7 @@ async function importLyricsFile() {
   if (!t) return;
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.lrc,.txt,text/plain';
+  inp.accept = '.lrc,.ttml,.xml,.txt,text/plain';
   inp.onchange = async () => {
     const f = inp.files?.[0];
     if (!f) return;
@@ -1641,11 +1694,12 @@ document.addEventListener('click', async (e) => {
   const t = player.current;
   if (!t) return;
   const a = b.dataset.lt;
-  const setOff = async (v) => { v = Math.round(Math.max(-10, Math.min(10, v)) * 10) / 10; lyr.offset = v; await api(`/lyrics/${t.id}/offset`, { method: 'POST', body: { offset: v } }); lyr.active = -2; renderLyrics(); };
+  const setOff = (v) => setLyrOffset(t, v);
   if (a === 'smaller') setUI({ lyricsSize: Math.max(60, ui.lyricsSize - 10) });
   else if (a === 'bigger') setUI({ lyricsSize: Math.min(180, ui.lyricsSize + 10) });
-  else if (a === 'earlier') setOff((lyr.offset || 0) - 0.1);
-  else if (a === 'later') setOff((lyr.offset || 0) + 0.1);
+  else if (a === 'earlier') setOff((lyr.offset || 0) + 0.1);
+  else if (a === 'later') setOff((lyr.offset || 0) - 0.1);
+  else if (a === 'tap') tapSync();
   else if (a === 'resetsync') setOff(0);
   else if (a === 'import') importLyricsFile();
   else if (a === 'copy') navigator.clipboard?.writeText(lyr.text || '').then(() => toast('Letra copiada'));
@@ -1656,44 +1710,21 @@ document.addEventListener('change', (e) => {
   if (s && player.current) loadLyrics(player.current, { provider: s.value });
 });
 
-function syncLyrics(time, force = false) {
-  if (!lyr.synced || $('#fp').hidden) return;
-  const tt = time + lyrDelay() + 0.05;
-  let i = -1;
-  for (let k = 0; k < lyr.synced.length; k++) { if (lyr.synced[k].t <= tt) i = k; else break; }
-  const box = $('#fp-lyrics .lyrics-scroll');
-  if (!box) return;
-  if (i !== lyr.active || force) {
-    lyr.active = i;
-    const lines = box.children;
-    for (let k = 0; k < lyr.synced.length; k++) {
-      const el = lines[k];
-      if (!el) continue;
-      el.classList.toggle('active', k === i);
-      el.classList.toggle('past', k < i);
-      el.classList.toggle('near', Math.abs(k - i) === 1);
-      if (k !== i && el.classList.contains('lyric-line') && el.querySelector('.w.sung, .w.cur')) el.querySelectorAll('.w.sung, .w.cur').forEach((w) => w.classList.remove('sung', 'cur'));
-      if (k < i - 1 && k > i - 12) el.classList.remove('near');
-    }
-    const el = lines[i];
-    if (el && !box.matches(':hover')) box.scrollTo({ top: el.offsetTop - box.clientHeight * 0.3, behavior: force ? 'auto' : 'smooth' });
-  }
-  const line = lyr.synced[i];
-  const el = box.children[i];
-  if (!line || !el) return;
-  if (line.words) {
-    const ws = el.querySelectorAll('.w');
-    for (let j = 0; j < line.words.length; j++) {
-      const w = line.words[j];
-      const span = ws[j];
-      if (!span) continue;
-      if (tt >= w.start + w.dur) { if (!span.classList.contains('sung')) { span.classList.add('sung'); span.classList.remove('cur'); span.style.removeProperty('--p'); } }
-      else if (tt >= w.start) { span.classList.add('cur'); span.classList.remove('sung'); span.style.setProperty('--p', Math.min(1, (tt - w.start) / w.dur).toFixed(3)); }
-      else if (span.classList.contains('sung') || span.classList.contains('cur')) { span.classList.remove('sung', 'cur'); span.style.removeProperty('--p'); }
-    }
-  } else if (line.gapEnd) {
-    el.style.setProperty('--gp', Math.min(1, Math.max(0, (tt - line.t) / Math.max(0.5, line.gapEnd - line.t))).toFixed(3));
-  }
+/** Relógio da letra: o tempo do áudio chega aos pulos, então andamos com o relógio do PC e corrigimos aos poucos. */
+const clock = { at: -1, wall: 0 };
+function lyricClock() {
+  const now = performance.now() / 1000, real = audio.currentTime;
+  if (audio.paused || clock.at < 0) { clock.at = real; clock.wall = now; return real; }
+  const guess = clock.at + (now - clock.wall) * audio.playbackRate;
+  const diff = real - guess;
+  clock.at = Math.abs(diff) > 0.08 ? real : guess + diff * 0.06;
+  clock.wall = now;
+  return clock.at;
+}
+const LEAD = 0.06; // a palavra acende um tiquinho antes: a animação termina junto com a voz
+function syncLyrics() {
+  if (!lyrView || $('#fp').hidden) return;
+  lyrView.draw(lyricClock() + lyrDelay() + LEAD);
 }
 
 // Animação suave das palavras: o laço só roda com a tela cheia aberta, tocando e no modo letra.
@@ -1701,7 +1732,7 @@ let lyricRaf = 0;
 function lyricLoopTick() {
   lyricRaf = 0;
   if ($('#fp').hidden || audio.paused || fpTab !== 'lyrics') return;
-  syncLyrics(audio.currentTime);
+  syncLyrics();
   lyricRaf = requestAnimationFrame(lyricLoopTick);
 }
 function startLyricLoop() { if (!lyricRaf) lyricRaf = requestAnimationFrame(lyricLoopTick); }
@@ -1763,6 +1794,7 @@ async function applyArtworkColors(t) {
   const root = document.documentElement.style;
   $('#fp').style.setProperty('--fp-c1', `hsl(${h} ${sat * 0.85}% 26%)`);
   $('#fp').style.setProperty('--fp-c2', `hsl(${h} ${sat * 0.7}% 9%)`);
+  document.documentElement.style.setProperty('--fp-hi', s < 12 ? '#ffe3a3' : `hsl(${h} ${Math.max(70, sat)}% 72%)`); // realce claro da letra
   if (ui.accent === 'Cor da capa') setAccentHSL(h, Math.max(sat, 55), 58);
 }
 
@@ -1776,7 +1808,7 @@ function setFpMode(m) {
   document.querySelectorAll('[data-fpmode]').forEach((b) => b.classList.toggle('active', b.dataset.fpmode === m));
   store.set('fpMode', m);
   if (m === 'queue') renderUpNext();
-  if (m === 'lyrics') { lyr.active = -2; syncLyrics(audio.currentTime, true); startLyricLoop(); }
+  if (m === 'lyrics') { clock.at = -1; syncLyrics(); startLyricLoop(); }
   if (m === 'viz') startViz();
 }
 function openFull(mode) {
@@ -1937,7 +1969,7 @@ function queueHTML() {
     ${i === player.index ? '' : `<button class="icon-btn" data-qrm="${i}" title="Tirar da fila">${ICON.x}</button>`}</div>`;
   const cur = player.current;
   const rest = player.queue.slice(player.index + 1);
-  return (cur ? `<div class="q-label">Tocando agora</div>${item(cur, player.index)}` : '') +
+  return (cur ? `<div class="q-cover"><img src="${esc(bigThumb(cur.thumb, 544))}" alt=""><b>${esc(cur.title)}</b><span>${artistLinks(cur)}</span></div><div class="q-label q-now">Tocando agora</div>${item(cur, player.index)}` : '') +
     `<div class="q-label"><span>A seguir</span><span>${rest.length}</span></div>` + rest.map((t, k) => item(t, player.index + 1 + k)).join('') +
     (player.radioSeed ? `<div class="q-note">${ICON.radio} Rádio automática: músicas parecidas entram sozinhas.</div>` : '');
 }
@@ -2920,6 +2952,24 @@ const MOD = initModules({
   loadMyPlaylists, audio, getAnalyser, SET_CATS, sw, sl, row, route, applyArtworkColors,
 });
 initComunidade({ api, view, $, esc, ICON, toast, store, routes, player, loading, loadMyPlaylists });
+const PERS = initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, presets: MOD.presets, player, applyArtworkColors });
+BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: MOD.presets, renderLibList, getPlaylists: () => myPlaylists, state: () => ({ downloaded, active: activeDownloads }), startDlPolling, refreshDownloads });
+initNovidades({ routes, view, esc, store, lyricDemo: PERS.lyricDemo, $ });
+// arrastar a borda da barra lateral muda a largura dela
+{
+  const g = document.createElement('div');
+  g.className = 'side-grip';
+  g.title = 'Arraste para mudar a largura. Clique duas vezes para voltar ao normal.';
+  document.querySelector('.side').append(g);
+  g.onpointerdown = (e) => { g.setPointerCapture(e.pointerId); g.classList.add('on'); };
+  g.onpointermove = (e) => {
+    if (!g.classList.contains('on')) return;
+    const w = Math.round(e.clientX / (ui.textSize / 100));
+    document.documentElement.style.setProperty('--side-full', Math.max(200, Math.min(460, w)) + 'px');
+  };
+  g.onpointerup = (e) => { if (!g.classList.contains('on')) return; g.classList.remove('on'); setUI({ sideWidth: Math.max(200, Math.min(460, Math.round(e.clientX / (ui.textSize / 100)))) }); };
+  g.ondblclick = () => setUI({ sideWidth: DEFAULTS.sideWidth });
+}
 // ---------- início ----------
 (async () => {
   try { window.__cfg = await api('/config'); player.normalize = window.__cfg.normalize; } catch {}

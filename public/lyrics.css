@@ -1,0 +1,97 @@
+/* Os 5 estilos de letra. Cores vêm da capa: --fp-c1, --fp-c2 (fundo) e --fp-hi (realce claro). */
+.ly-stage { position: absolute; inset: 0; overflow: hidden; color: #fff; user-select: none; --out: cubic-bezier(.2, .9, .25, 1); }
+.ly-stage .w { display: inline-block; white-space: pre; }
+
+/* 1. Maré */
+.ls-mare { -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 74%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 74%, transparent); }
+.ls-mare .col { position: absolute; left: .1em; right: 0; top: 0; }
+.ls-mare .l { font-size: var(--fs); font-weight: 800; line-height: 1.14; letter-spacing: -.03em; padding: .26em .1em; cursor: pointer; transform-origin: 0 50%; text-wrap: balance;
+  opacity: calc(.46 - var(--d) * .055); filter: blur(calc(var(--d) * .85px)); transform: translate3d(0, var(--y, 0), 0) scale(.95);
+  transition: transform .62s var(--out), opacity .45s, filter .45s; }
+.ls-mare .l.p { opacity: calc(.3 - var(--d) * .04); }
+.ls-mare .l.a { opacity: 1; filter: none; transform: translate3d(0, var(--y, 0), 0); }
+.ls-mare .l.far { visibility: hidden; }
+.ls-mare.jump .l { transition-duration: .28s; }
+.ls-mare.free .l { filter: none; opacity: .62; transition: none; }
+.ls-mare .l:hover { opacity: .9; filter: none; }
+.ls-mare .l.a:hover { opacity: 1; }
+.ls-mare .w { transition: opacity .16s, transform .42s cubic-bezier(.2, 1.4, .4, 1), text-shadow .4s; }
+.ls-mare .l.a .w { opacity: .4; }
+.ls-mare .l.a .w.s { opacity: 1; }
+.ls-mare .l.a .w.c { opacity: 1; transform: translateY(-.07em); text-shadow: 0 0 .5em rgb(255 255 255 / .42); }
+.ls-mare .gap { display: flex; gap: .3em; align-items: center; height: 1.5em; }
+.ls-mare .gap i { width: .32em; height: .32em; border-radius: 50%; background: #fff; opacity: .25; }
+.ls-mare .gap:not(.a) { opacity: 0; }
+body[data-lyalign="centro"] .ls-mare .l { text-align: center; transform-origin: 50% 50%; }
+body[data-lyalign="centro"] .ls-mare .gap { justify-content: center; }
+body.lyrics-sharp .ls-mare .l { filter: none; }
+
+/* 2. Palavra viva */
+.ls-viva .line { position: absolute; inset: 0; margin: auto; width: 92%; height: fit-content; text-align: center; font-weight: 800; letter-spacing: -.04em; line-height: 1.08; text-wrap: balance; transition: opacity .4s, transform .48s var(--out); }
+.ls-viva .line.bye { opacity: 0; transform: translateY(-22%) scale(.9); }
+.ls-viva .w { opacity: 0; transform: translateY(.45em) scale(.55) rotate(-3deg); transform-origin: 50% 90%; }
+.ls-viva .w:nth-child(even) { transform: translateY(.45em) scale(.55) rotate(3deg); }
+.ls-viva .w.s, .ls-viva .w.c { opacity: 1; transform: none; transition: opacity .1s, transform .4s cubic-bezier(.2, 1.7, .35, 1), color .5s, scale .5s var(--out); }
+.ls-viva .w.c { color: var(--fp-hi, #ffd0d8); }
+.ls-viva .w.c[data-long] { scale: 1.16; }
+
+/* 3. Palco */
+.ls-palco .big { position: absolute; left: 50%; top: 45%; translate: -50% -50%; font-weight: 800; letter-spacing: -.05em; line-height: 1; white-space: nowrap; animation: palco-in .26s var(--out), palco-hold var(--wd) .26s linear forwards; }
+.ls-palco .big.bye { animation: palco-out .24s ease-in forwards; }
+@keyframes palco-in { from { opacity: 0; transform: scale(1.32); filter: blur(10px); } }
+@keyframes palco-hold { to { transform: scale(1.045); } }
+@keyframes palco-out { to { opacity: 0; transform: scale(.86); } }
+.ls-palco .beam { position: absolute; top: -12%; width: 46%; height: 125%; transform-origin: 50% 0; opacity: .12; clip-path: polygon(48% 0, 52% 0, 100% 100%, 0 100%); background: linear-gradient(var(--fp-hi, #ff9aac), transparent 88%); transition: transform .9s var(--out), opacity .5s; }
+.ls-palco .b1 { left: 8%; } .ls-palco .b2 { right: 8%; }
+.ls-palco.on .beam { opacity: .34; }
+.ls-palco .under { position: absolute; left: 8%; right: 8%; bottom: 7%; text-align: center; font-weight: 600; font-size: clamp(12px, 1.5vw, 21px); color: rgb(255 255 255 / .48); }
+.ls-palco .under .w.s, .ls-palco .under .w.c { color: #fff; }
+
+/* 4. Marca-texto */
+.ls-marca .page { position: absolute; inset: 0; margin: auto 2%; height: fit-content; font-family: "Sitka Display", Constantia, Georgia, serif; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; animation: marca-in .45s var(--out); }
+.ls-marca .page.bye { opacity: 0; transform: translateX(-5%); transition: opacity .3s, transform .4s ease-in; }
+@keyframes marca-in { from { opacity: 0; transform: translateX(5%); } }
+.ls-marca .r { cursor: pointer; padding: .09em 0; }
+.ls-marca .w { position: relative; isolation: isolate; color: rgb(255 255 255 / .55); transition: color .1s; }
+.ls-marca .w::before { content: ""; position: absolute; z-index: -1; inset: .05em -.14em .02em; background: var(--fp-hi, #ffd84d); border-radius: .1em .24em .14em .2em; transform: scaleX(0) skewX(-5deg); transform-origin: 0 50%; }
+.ls-marca .w[data-j="1"]::before { right: -.34em; }
+.ls-marca .w.c, .ls-marca .w.s { color: #140d12; }
+.ls-marca .w.c::before { transform: scaleX(1) skewX(-5deg); transition: transform min(var(--wd), .5s) cubic-bezier(.3, .7, .4, 1); }
+.ls-marca .w.s::before { transform: scaleX(1) skewX(-5deg); }
+
+/* 5. Vinil */
+.ls-vinil { -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); }
+.ls-vinil .disc { position: absolute; left: 50%; top: 12%; width: var(--D); height: var(--D); margin-left: calc(var(--D) / -2); border-radius: 50%; background: repeating-radial-gradient(circle, #0b090c 0 5px, #161218 5px 7px); box-shadow: 0 0 90px rgb(0 0 0 / .5); }
+.ls-vinil .disc::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(transparent 0 6%, rgb(255 255 255 / .13) 11%, transparent 17% 48%, rgb(255 255 255 / .09) 58%, transparent 66%); }
+.ls-vinil .label { position: absolute; inset: 31%; border-radius: 50%; background: var(--fp-c1, #7a1d2b) center/cover; }
+.ls-vinil .label::after { content: ""; position: absolute; inset: 47%; border-radius: 50%; background: #0b090c; }
+.ls-vinil .w { position: absolute; left: 50%; top: 50%; font-size: var(--fs); font-weight: 800; letter-spacing: -.03em; line-height: 1; opacity: calc(var(--o, 1) * .42); transition: opacity .18s, color .15s; will-change: transform; }
+.ls-vinil .w.s { opacity: calc(var(--o, 1) * .66); }
+.ls-vinil .w.c { opacity: 1; color: var(--fp-hi, #ff8c9d); }
+.ls-vinil .needle { position: absolute; left: 50%; top: 12%; width: 14px; height: 14px; background: var(--fp-hi, #ff5468); border-radius: 50% 50% 50% 0; translate: -50% -150%; rotate: -45deg; }
+
+/* escolha do estilo, no topo da tela cheia */
+.fp-styles { display: none; gap: 2px; padding: 4px; border-radius: 999px; background: rgb(0 0 0 / .3); }
+.mode-lyrics .fp-styles { display: flex; }
+.mode-lyrics .fp-context { display: none; }
+.fp-styles button { padding: 7px 14px; border-radius: 999px; font-weight: 600; font-size: 13px; color: rgb(255 255 255 / .7); white-space: nowrap; }
+.fp-styles button:hover { color: #fff; }
+.fp-styles button[aria-pressed="true"] { background: #fff; color: #17101a; }
+/* sem letra com tempo não há o que estilizar */
+.fullplayer.no-sync .fp-styles { display: none; } .fullplayer.no-sync .fp-context { display: block; }
+
+/* bater o tempo */
+.tap-sync { position: absolute; z-index: 6; left: 50%; bottom: 3%; translate: -50% 0; width: min(520px, 92%); padding: 18px 20px; border-radius: 20px; background: rgb(16 11 15 / .86); backdrop-filter: blur(24px); text-align: center; box-shadow: 0 20px 60px rgb(0 0 0 / .5); }
+.tap-sync p { margin: 0 0 4px; color: rgb(255 255 255 / .7); font-size: 13.5px; }
+.tap-sync b { display: block; font-size: 20px; line-height: 1.3; margin-bottom: 14px; }
+.tap-sync .go { width: 100%; padding: 15px; border-radius: 14px; background: #fff; color: #17101a; font-weight: 800; font-size: 16px; }
+.tap-sync .go:active { transform: scale(.98); }
+.tap-sync .no { margin-top: 10px; color: rgb(255 255 255 / .7); font-weight: 600; font-size: 13px; }
+.lyr-badge { color: rgb(255 255 255 / .72); font-size: 12px; font-weight: 600; padding: 0 6px; }
+
+@media (prefers-reduced-motion: reduce) { .ly-stage *, .ly-stage *::before { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+
+/* acabamento dos estilos */
+.ls-palco { -webkit-mask-image: linear-gradient(transparent, #000 16%); mask-image: linear-gradient(transparent, #000 16%); }
+.ls-vinil .disc { -webkit-mask-image: linear-gradient(#000 38%, transparent 60%); mask-image: linear-gradient(#000 38%, transparent 60%); }
+.ls-viva .line.bye { transition: opacity .2s, transform .3s var(--out); }

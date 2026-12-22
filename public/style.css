@@ -3,8 +3,6 @@
    e no BitChord (vidro, vermelho, tela cheia). Tudo é controlado por
    variáveis: veja appearance.js para as opções de personalização.
    ========================================================================== */
-@font-face { font-family: "InterVariable"; src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: "InterVariable"; src: url("/fonts/inter-latin-ext-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+0100-024F, U+1E00-1EFF; }
 
 :root {
   --bg-color: #0f0f14;

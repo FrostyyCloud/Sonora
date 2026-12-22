@@ -391,6 +391,57 @@ async fn find_track(st: &State, want: &Value) -> Option<Value> {
     let items = songs_for(&st.root, &q).await;
     items.into_iter().take(6).map(|i| (score(want, &i), i)).filter(|(sc, _)| *sc >= 3).max_by_key(|(sc, _)| *sc).map(|(_, i)| i)
 }
+/// Link público do Spotify: "playlist/ID", "album/ID" ou "track/ID" (aceita também spotify:playlist:ID).
+fn spotify_ref(url: &str) -> Option<(String, String)> {
+    let u = url.trim();
+    let path = if let Some(r) = u.strip_prefix("spotify:") { r.replace(':', "/") } else { u.split_once("open.spotify.com/")?.1.to_string() };
+    let parts: Vec<&str> = path.split(['?', '#']).next()?.split('/').collect();
+    let i = parts.iter().position(|p| ["playlist", "album", "track"].contains(p))?;
+    let id = parts.get(i + 1)?;
+    (id.len() == 22 && id.chars().all(|c| c.is_ascii_alphanumeric())).then(|| (parts[i].to_string(), id.to_string()))
+}
+/// Lê a lista de músicas da página pública de incorporar (sem login). Só nome, artista e duração.
+fn spotify_parse(html: &str) -> Option<Value> {
+    let a = html.split_once("id=\"__NEXT_DATA__\"")?.1;
+    let j: Value = serde_json::from_str(a.split_once('>')?.1.split_once("</script>")?.0).ok()?;
+    let e = &j["props"]["pageProps"]["state"]["data"]["entity"];
+    let mut tracks: Vec<Value> = e["trackList"].as_array().into_iter().flatten()
+        .map(|t| json!({ "title": s(t, "title"), "artist": s(t, "subtitle").replace('\u{a0}', " "), "durationMs": t["duration"].as_f64().unwrap_or(0.0) }))
+        .filter(|t| t["title"] != "").collect();
+    if tracks.is_empty() && !s(e, "title").is_empty() && e["artists"].is_array() {
+        let ar: Vec<String> = e["artists"].as_array().into_iter().flatten().map(|x| s(x, "name")).collect();
+        tracks.push(json!({ "title": s(e, "title"), "artist": ar.join(", "), "durationMs": e["duration"].as_f64().unwrap_or(0.0) }));
+    }
+    let name = if s(e, "name").is_empty() { s(e, "title") } else { s(e, "name") };
+    (!tracks.is_empty()).then(|| json!({ "name": name, "tracks": tracks }))
+}
+pub async fn spotify_link(Query(q): Query<HashMap<String, String>>) -> R {
+    let (kind, id) = spotify_ref(q.get("url").map(String::as_str).unwrap_or("")).ok_or_else(|| err("Esse link não é de playlist, álbum ou música do Spotify."))?;
+    let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().map_err(|e| err(e.to_string()))?;
+    let r = c.get(format!("https://open.spotify.com/embed/{kind}/{id}")).header("User-Agent", "Mozilla/5.0").send().await.map_err(|_| err("Sem resposta do Spotify. Veja a internet e tente de novo."))?;
+    if !r.status().is_success() { return Err(err("O Spotify não abriu essa lista. Ela é pública?")); }
+    let html = r.text().await.map_err(|e| err(e.to_string()))?;
+    spotify_parse(&html).map(Json).ok_or_else(|| err("Não achei músicas nesse link. Confira se a playlist é pública."))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn link_do_spotify() {
+        let id = "37i9dQZF1DXcBWIGoYBM5M";
+        let ok = Some(("playlist".to_string(), id.to_string()));
+        assert_eq!(spotify_ref(&format!("https://open.spotify.com/intl-pt/playlist/{id}?si=abc")), ok);
+        assert_eq!(spotify_ref(&format!("spotify:playlist:{id}")), ok);
+        assert_eq!(spotify_ref("https://exemplo.com/playlist/x"), None);
+        assert_eq!(spotify_ref("https://open.spotify.com/artist/x"), None);
+    }
+    #[test]
+    fn pagina_do_spotify() {
+        let h = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"L","trackList":[{"title":"A","subtitle":"B","duration":1000}]}}}}}}</script>"#;
+        assert_eq!(spotify_parse(h).unwrap()["tracks"][0]["artist"], "B");
+        assert!(spotify_parse("<html>").is_none());
+    }
+}
 pub async fn spotify_start(St(st): S, Json(b): Json<Value>) -> R {
     let lists: Vec<Value> = b["lists"].as_array().cloned().unwrap_or_default().into_iter().take(30).map(|l| {
         let tr: Vec<Value> = l["tracks"].as_array().cloned().unwrap_or_default().into_iter().filter(|t| t["title"].as_str().map(|x| !x.is_empty()).unwrap_or(false)).map(|t| json!({ "title": s(&t, "title").chars().take(200).collect::<String>(), "artist": s(&t, "artist").chars().take(200).collect::<String>(), "durationMs": t["durationMs"].as_f64().unwrap_or(0.0) })).collect();

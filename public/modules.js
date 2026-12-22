@@ -94,7 +94,7 @@ export function initModules(c) {
       if (!box || location.hash.replace('#/', '').split('?')[0] !== 'home' && location.hash !== '' && location.hash !== '#/') return;
       if (box.querySelector('#home-radios')) return;
       const pick = cat.slice().sort(() => Math.random() - 0.5).slice(0, 8);
-      box.insertAdjacentHTML('beforeend', `<div id="home-radios"><div class="shelf-head"><h2>Rádios</h2><a class="link" href="#/radios">Ver todas</a></div><div class="radio-grid short">${pick.map(radioTile).join('')}</div></div>`);
+      box.insertAdjacentHTML('beforeend', `<div id="home-radios" data-home="radios"><div class="shelf-head"><h2>Rádios</h2><a class="link" href="#/radios">Ver todas</a></div><div class="radio-grid short">${pick.map(radioTile).join('')}</div></div>`);
     } catch {}
   };
 
@@ -294,13 +294,14 @@ export function initModules(c) {
   function openSpotifyImport() {
     let found = [];
     const m = modal({ title: 'Importar do Spotify', wide: true, body: `
-      <p class="muted" style="margin-top:0">O Sonora não entra na sua conta do Spotify. Você exporta suas listas e o app procura cada música no YouTube Music.</p>
+      <p class="muted" style="margin-top:0">Cole o link de uma playlist, álbum ou música do Spotify. A playlist precisa ser pública. Não precisa de conta nem de Premium.</p>
+      <div class="inline"><input type="text" id="sp-url" placeholder="https://open.spotify.com/playlist/…" aria-label="Link do Spotify" style="flex:1;min-width:240px"><button class="btn primary" id="sp-link">Buscar</button></div>
+      <p class="muted">O Spotify mostra só as primeiras músicas de playlists muito grandes por link (cerca de 100). Para trazer todas, use um arquivo:</p>
       <ol class="how">
-        <li>Pelo site <b>exportify.net</b> (grátis): entre com o Spotify e baixe os <b>.csv</b> das playlists; <i>ou</i></li>
+        <li>No site <b>exportify.net</b> (grátis), entre com o Spotify e baixe os <b>.csv</b> das playlists; <i>ou</i></li>
         <li>No Spotify: <b>Conta → Privacidade → Baixar seus dados</b>. Do ZIP use <code>YourLibrary.json</code> e <code>Playlist1.json</code>.</li>
-        <li>Ou cole abaixo, uma por linha: <code>Artista - Título</code>.</li>
       </ol>
-      <div class="inline"><button class="btn primary" id="sp-files">${ICON.upload} Escolher arquivos…</button></div>
+      <div class="inline"><button class="btn" id="sp-files">${ICON.upload} Escolher arquivos…</button></div>
       <textarea id="sp-text" placeholder="Ou cole aqui uma lista (Artista - Título)"></textarea>
       <div id="sp-found"></div><div id="sp-run"></div>
       <div class="modal-actions"><button class="btn" data-close2>Fechar</button><button class="btn primary" id="sp-go" disabled>Importar</button></div>` });
@@ -308,6 +309,15 @@ export function initModules(c) {
       m.querySelector('#sp-found').innerHTML = found.length ? `<h3>Encontrei ${found.length} lista(s)</h3>${found.map((l, i) => `<label class="opt"><input type="checkbox" data-i="${i}" checked> <span><b>${esc(l.name)}</b> · ${l.tracks.length} músicas</span></label>`).join('')}` : '';
       m.querySelector('#sp-go').disabled = !found.length;
     };
+    const byLink = async () => {
+      const inp = m.querySelector('#sp-url'), b = m.querySelector('#sp-link');
+      if (!inp.value.trim()) return inp.focus();
+      b.disabled = true; b.textContent = 'Buscando…';
+      try { found.push(await api('/spotify-link?url=' + encodeURIComponent(inp.value.trim()))); inp.value = ''; draw(); } catch (e) { toast(e.message); }
+      b.disabled = false; b.textContent = 'Buscar';
+    };
+    m.querySelector('#sp-link').onclick = byLink;
+    m.querySelector('#sp-url').onkeydown = (e) => { if (e.key === 'Enter') byLink(); };
     m.querySelector('#sp-files').onclick = async () => {
       const files = await pickFiles('.csv,.json,.txt,text/csv,application/json,text/plain', true);
       for (const f of files) { try { found.push(...parseSpotifyFile(f.name, await f.text())); } catch {} }
@@ -409,23 +419,6 @@ export function initModules(c) {
     { id: 'retro', name: 'Retrô', desc: 'Cantos retos, fonte pesada', preview: 'linear-gradient(135deg,#be185d,#facc15)', patch: { surface: 'opaque', bg: 'solid', bgColor: '#1a1033', accent: 'Rosa', round: 'reto', font: 'pesada', pulse: false } },
     { id: 'leve', name: 'Leve', desc: 'Para PCs fracos: sem desfoque', preview: 'linear-gradient(135deg,#3f3f46,#111827)', patch: { surface: 'opaque', reduceBlur: true, reduceMotion: true, bg: 'solid', bgColor: '#111827', accent: 'Azul', round: 'media', font: 'sistema', pulse: false } },
   ];
-  const themesHTML = () => `<div class="setting"><h3>Temas prontos</h3><p>Um clique muda o visual todo (estilo, fundo, cor e fundo pulsante). Depois dá para ajustar cada detalhe abaixo.</p>
-    <div class="theme-grid">${THEME_PRESETS.map((t) => `<button class="theme-card" data-theme-preset="${t.id}"><span class="th-pv" style="background:${t.preview}"></span><b>${esc(t.name)}</b><span>${esc(t.desc)}</span></button>`).join('')}</div></div>
-    <div class="setting"><h3>Fundo que pulsa</h3><p>O fundo respira no ritmo do grave da música que está tocando. Só trabalha enquanto toca, e para sozinho com “Reduzir animações”.</p>
-      ${sw('pulse', 'Fundo pulsante', 'Brilho e zoom suaves acompanhando a batida', ui.pulse)}
-      ${sl('pulseAmt', 'Intensidade', 'Mais forte ou mais discreto', 10, 100, 5, ui.pulseAmt ?? 50, '%')}</div>`;
-  function wireThemes(root, reload) {
-    root.querySelectorAll('[data-theme-preset]').forEach((b) => b.onclick = () => {
-      const t = THEME_PRESETS.find((x) => x.id === b.dataset.themePreset);
-      if (!t) return;
-      resetUI();
-      setUI(t.patch);
-      if (t.patch.accent === 'Cor da capa') c.applyArtworkColors?.(player.current);
-      log('tema', `Tema aplicado: ${t.name}`);
-      toast(`Tema “${t.name}” aplicado`);
-      reload();
-    });
-  }
 
   // =====================================================================
   // Fundo que pulsa
@@ -619,7 +612,7 @@ export function initModules(c) {
   // =====================================================================
   const BETA = { channel: 'Beta fechada', by: 'Team OverTakers', with: ['Team77 Devs', 'Cruzx7'] };
   const betaLine = `Beta fechada para testes, liberada pelo ${BETA.by} com apoio do ${BETA.with[0]} e do ${BETA.with[1]}.`;
-  api('/info').then((i) => { window.__info = i; const v = document.getElementById('beta-ver'); if (v) v.textContent = 'v' + i.version; document.title = `Sonora · ${i.channel}`; }).catch(() => {});
+  api('/info').then((i) => { window.__info = i; const v = document.getElementById('beta-ver'); if (v) v.textContent = 'v' + i.version; document.title = 'Sonora'; }).catch(() => {});
   (function badge() {
     const brand = document.querySelector('.brand');
     if (!brand || document.getElementById('beta-badge')) return;
@@ -663,9 +656,8 @@ export function initModules(c) {
   return {
     isNewCat: (cat) => !!catRender[cat],
     renderCat: (cat, root, cfg) => catRender[cat](root, cfg),
-    themesHTML, wireThemes,
     aboutBeta, wireAbout: (root) => root.querySelector('#bt-terms')?.addEventListener('click', termsModal),
-    betaLine,
+    betaLine, presets: THEME_PRESETS,
     maybeTerms: () => { if (!termsSeen()) setTimeout(termsModal, 1200); },
     openAccounts, termsModal,
   };
