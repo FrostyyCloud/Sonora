@@ -2,7 +2,7 @@
 import { ui, setUI, resetUI, THEMES, GRADIENTS, SOLIDS, setAccentHSL, applyAccent, DEFAULTS, onUI, hadSavedUI } from './appearance.js';
 import { initModules } from './modules.js';
 import { initComunidade } from './comunidade.js';
-import { mountLyrics, LYRIC_STYLES, lyricStyle } from './lyric-styles.js';
+import { mountLyrics, LYRIC_STYLES, LYRIC_FONTS, lyricStyle, lyricFont } from './lyric-styles.js';
 import { initPersonalizar } from './personalizar.js';
 import { initContas } from './contas.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
@@ -1633,16 +1633,17 @@ function renderLyrics() {
   }
 }
 onUI(() => {
-  const k = [ui.lyricsStyle, ui.lyricsSize, ui.lyricsAlign, ui.font, ui.reduceMotion].join('|');
+  const k = [ui.lyricsStyle, ui.lyricsSize, ui.lyricsAlign, ui.lyricsFont, ui.font, ui.reduceMotion].join('|');
   if (k === lyrKey) return;
   lyrKey = k;
   if (!$('#fp').hidden) renderLyrics();
 });
-$('#fp-styles').innerHTML = Object.entries(LYRIC_STYLES).map(([k, [n, d]]) => `<button data-lystyle="${k}" title="${d}">${n}</button>`).join('') + '<button class="ly-silver" title="Letra prata" aria-label="Letra prata"><i></i></button>';
-onUI(() => $('.ly-silver').setAttribute('aria-pressed', ui.lyricsColor === 'prata'));
-$('.ly-silver').setAttribute('aria-pressed', ui.lyricsColor === 'prata');
+$('#fp-styles').innerHTML = Object.entries(LYRIC_STYLES).map(([k, [n, d]]) => `<button data-lystyle="${k}" title="${d}">${n}</button>`).join('') + '<button class="ly-font"></button>';
+const nameFont = () => { const n = LYRIC_FONTS[lyricFont(ui.lyricsFont)][0]; $('.ly-font').textContent = n; $('.ly-font').title = `Fonte da letra: ${n}. Clique para trocar`; };
+onUI(nameFont);
+nameFont();
 $('#fp-styles').onclick = (e) => {
-  if (e.target.closest('.ly-silver')) return setUI({ lyricsColor: ui.lyricsColor === 'prata' ? 'auto' : 'prata' });
+  if (e.target.closest('.ly-font')) { const k = Object.keys(LYRIC_FONTS); return setUI({ lyricsFont: k[(k.indexOf(lyricFont(ui.lyricsFont)) + 1) % k.length] }); }
   const b = e.target.closest('[data-lystyle]'); if (b) setUI({ lyricsStyle: b.dataset.lystyle }); };
 
 // ---- bater o tempo: a pessoa aperta quando ouve a linha começar e o app acerta a sincronia ----

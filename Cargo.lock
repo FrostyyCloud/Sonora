@@ -3612,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "sonora"
-version = "5.5.0"
+version = "5.6.0"
 dependencies = [
  "anyhow",
  "axum",

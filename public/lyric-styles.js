@@ -1,4 +1,4 @@
-// Sonora — os 5 estilos de letra. Sempre palavra inteira, nunca letra por letra.
+// Sonora — os 3 estilos de letra. Sempre palavra inteira, nunca letra por letra.
 // mountLyrics() monta um estilo dentro de um elemento e devolve draw(tempo): quem chama decide o relógio.
 // Linhas: { t, end, text, words: [{ w, start, dur }] } ou pausas { t, text: '', gapEnd }.
 
@@ -6,9 +6,16 @@ export const LYRIC_STYLES = {
   padrao: ['Padrão', 'As linhas sobem e cada palavra acende na hora em que é cantada'],
   mare: ['Maré', 'A letra sobe como onda e a palavra cantada se ergue'],
   viva: ['Palavra viva', 'Uma linha por vez, cada palavra nasce quando é cantada'],
-  palco: ['Palco', 'Uma palavra gigante no centro, com luz de show'],
-  marca: ['Marca-texto', 'Uma página, e a caneta passa atrás de cada palavra'],
 };
+/** Fontes da letra: todas já vêm no Windows 10 e 11, então nada é baixado. O CSS fica em lyrics.css. */
+export const LYRIC_FONTS = {
+  robusta: ['Robusta', 'Cheia e redonda'],
+  larga: ['Larga', 'Bem grossa e aberta'],
+  reta: ['Reta', 'Traço de placa de estrada'],
+  cartaz: ['Cartaz', 'Alta e apertada'],
+  leve: ['Leve', 'A fonte do resto do app'],
+};
+export const lyricFont = (id) => (LYRIC_FONTS[id] ? id : 'robusta');
 export const lyricStyle = (id) => (LYRIC_STYLES[id] ? id : 'padrao');
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -127,75 +134,6 @@ const STYLES = {
       if (box) mark(spans, sung[cur].words, t);
     };
   },
-
-  // --------------------------------------------------------------- 4. Palco
-  palco({ stage, sung, W, H, scale, font }) {
-    // palavras curtas demais para ler sozinhas (menos de 0,24 s) andam junto com a próxima
-    const parts = [];
-    sung.forEach((l, li) => {
-      let p = null;
-      l.words.forEach((w, j) => {
-        if (p && p.dur < 0.24 && (p.text + w.w).length < 13) { p.text += ' ' + w.w; p.dur = w.start + w.dur - p.t; p.to = j; }
-        else { p = { text: w.w, t: w.start, dur: w.dur, li, from: j, to: j }; parts.push(p); }
-      });
-    });
-    const g = document.createElement('canvas').getContext('2d');
-    g.font = `800 100px ${font}`;
-    const beams = [el('div', 'beam b1'), el('div', 'beam b2')], under = el('div', 'under');
-    stage.append(...beams, under);
-    let cur = -1, big = null, line = -1, spans = [];
-    return (t) => {
-      let i = lastStarted(parts, t, 't');
-      if (i >= 0 && t > parts[i].t + parts[i].dur + 1.1) i = -1;
-      if (i !== cur) {
-        cur = i;
-        if (big) { const b = big; big = null; b.classList.add('bye'); setTimeout(() => b.remove(), 260); }
-        const p = parts[i];
-        stage.classList.toggle('on', !!p);
-        if (p) {
-          big = el('div', 'big', p.text);
-          big.style.fontSize = `${Math.min((W * 0.88 / g.measureText(p.text).width) * 100, H * 0.56) * Math.min(1, scale)}px`;
-          big.style.setProperty('--wd', `${Math.max(0.3, p.dur).toFixed(2)}s`);
-          stage.append(big);
-          beams[0].style.transform = `rotate(${-24 + ((i * 47) % 30)}deg)`;
-          beams[1].style.transform = `rotate(${24 - ((i * 31) % 30)}deg)`;
-          if (p.li !== line) { line = p.li; under.textContent = ''; spans = writeWords(under, sung[line].words); }
-        } else { line = -1; under.textContent = ''; spans = []; }
-      }
-      if (spans.length) mark(spans, sung[line].words, t);
-    };
-  },
-
-  // --------------------------------------------------------- 5. Marca-texto
-  marca({ stage, lines, W, H, scale, seek }) {
-    const pages = [];
-    let pg = null;
-    for (const l of lines) {
-      if (!l.words) { pg = null; continue; }
-      if (!pg || pg.lines.length >= 4 || pg.chars + l.text.length > 150) { pg = { t: l.t, lines: [], chars: 0 }; pages.push(pg); }
-      pg.lines.push(l); pg.chars += l.text.length;
-    }
-    let cur = -9, rows = [];
-    return (t) => {
-      const i = Math.max(0, lastStarted(pages, t, 't'));
-      if (!pages[i]) return;
-      if (i !== cur) {
-        cur = i;
-        stage.querySelectorAll('.page').forEach((p) => { p.classList.add('bye'); setTimeout(() => p.remove(), 420); });
-        const page = el('div', 'page');
-        rows = pages[i].lines.map((l) => {
-          const r = el('div', 'r');
-          const spans = writeWords(r, l.words, (s, j) => { if (j < l.words.length - 1) s.classList.add('j'); s.dataset.j = j < l.words.length - 1 ? 1 : 0; });
-          r.onclick = () => seek?.(l.t);
-          page.append(r);
-          return { l, spans };
-        });
-        stage.append(page);
-        shrink(page, Math.min(W * 0.072, H * 0.145, 92) * scale, H * 0.88, W * 0.96);
-      }
-      for (const r of rows) mark(r.spans, r.l.words, t);
-    };
-  },
 };
 
 export function mountLyrics(stage, { lines, style, scale = 1, seek = null }) {
@@ -210,7 +148,7 @@ export function mountLyrics(stage, { lines, style, scale = 1, seek = null }) {
     const W = stage.clientWidth, H = stage.clientHeight;
     drawFn = null;
     if (!W || !H || !sung.length) return;
-    drawFn = STYLES[id]({ stage, lines, sung, W, H, scale, seek, font: getComputedStyle(stage).fontFamily });
+    drawFn = STYLES[id]({ stage, lines, sung, W, H, scale, seek });
     drawFn(last);
   };
   let rz = 0, size = '';

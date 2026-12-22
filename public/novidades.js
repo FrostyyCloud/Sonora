@@ -3,8 +3,8 @@ import { LYRIC_STYLES } from './lyric-styles.js';
 
 const VERSION = '5.6';
 const NEW = [
-  ['Estilo Padrão de volta', 'A letra do jeito de antes, em linhas que sobem e palavras que acendem. É o estilo de fábrica; os outros quatro continuam a um clique.', 'Ver os estilos', '#/personalizar?t=letra'],
-  ['Cor prata', 'Na letra, com brilho de metal, e também como cor de destaque do app inteiro.', 'Escolher a cor', '#/personalizar?t=cores'],
+  ['Letra mais forte', 'O estilo Padrão voltou e é o de fábrica, junto de Maré e Palavra viva. A fonte agora é bem mais robusta, e dá para trocar entre cinco.', 'Escolher a letra', '#/personalizar?t=letra'],
+  ['Cor prata', 'Nova cor de destaque para botões, ícones e barras do app inteiro.', 'Escolher a cor', '#/personalizar?t=cores'],
   ['Letra por palavra', 'Quando a fonte traz o tempo de cada palavra, ela acende na hora em que é cantada. Quando não traz, a tela avisa que o tempo é estimado.', 'Ver os estilos', '#/personalizar?t=letra'],
   ['Página Personalizar', 'Temas, cores, letra, barra do player, formas, ordem do Início e o que aparece na tela. Dá para salvar seus temas e mandar para alguém.', 'Personalizar', '#/personalizar'],
   ['Busca de playlists muito maior', 'Agora aparecem as playlists da comunidade, as do YouTube e as do Spotify, com botão para mostrar mais.', 'Buscar playlists', '#/search?q=pagode&type=playlist'],

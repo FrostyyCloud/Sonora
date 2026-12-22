@@ -1,5 +1,5 @@
 ﻿Versão 5.6
-- Estilo de letra Padrão de volta, já ligado (no lugar do Vinil)
-- Cor prata na letra, com brilho de metal
-- Cor de destaque Prata para o app inteiro
+- Letra em 3 estilos: Padrão (de volta e já ligado), Maré e Palavra viva
+- Fonte da letra bem mais robusta, com 5 opções para trocar
+- Nova cor de destaque: Prata
 - Cinza e cores apagadas agora funcionam como cor de destaque

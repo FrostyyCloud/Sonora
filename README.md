@@ -8,7 +8,7 @@ O instalador ainda não tem assinatura digital, então o Windows pode mostrar um
 
 ## O que ele faz
 
-- Letra sincronizada, palavra por palavra quando a fonte traz o tempo, em 5 estilos
+- Letra sincronizada, palavra por palavra quando a fonte traz o tempo, em 3 estilos e 5 fontes
 - Busca de playlists do YouTube Music, da comunidade, do YouTube e do Spotify
 - Login do YouTube Music por janela; perfil público do Spotify por link, sem Premium
 - Músicas baixadas, pastas, playlists próprias e importação de listas do Spotify

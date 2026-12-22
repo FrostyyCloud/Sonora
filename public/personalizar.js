@@ -1,6 +1,6 @@
 // Sonora — página Personalizar: temas, cores, letra, player, partes da tela, Início e avançado.
 import { ui, setUI, THEMES, GRADIENTS, SOLIDS, DEFAULTS, THEME_KEYS, PARTS, HOME_PARTS, homeOrder, applyTheme, cleanTheme } from './appearance.js';
-import { LYRIC_STYLES, lyricStyle, mountLyrics, demoLines } from './lyric-styles.js';
+import { LYRIC_STYLES, LYRIC_FONTS, lyricStyle, lyricFont, mountLyrics, demoLines } from './lyric-styles.js';
 
 export const TABS = [
   ['temas', 'Temas', 'palette'], ['cores', 'Cores e fundo', 'image'], ['letra', 'Letra', 'lyrics'], ['player', 'Player', 'play2'],
@@ -53,9 +53,10 @@ export function initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, preset
     letra: () => `
       <div class="setting ly-lab"><div class="ly-demo"><div class="ly-stage" id="ly-demo"></div></div>
         <div class="choices ly-choices">${Object.entries(LYRIC_STYLES).map(([k, [n, d]]) => `<button class="choice ${lyricStyle(ui.lyricsStyle) === k ? 'sel' : ''}" data-lystyle2="${k}"><b>${n}</b><span>${d}</span></button>`).join('')}</div></div>
+      <div class="setting"><h3>Fonte da letra</h3>
+        <div class="choices ly-choices ly-fonts">${Object.entries(LYRIC_FONTS).map(([k, [n, d]]) => `<button class="choice ${lyricFont(ui.lyricsFont) === k ? 'sel' : ''}" data-lyf="${k}"><b>${n}</b><span>${d}</span></button>`).join('')}</div></div>
       <div class="setting"><h3>Ajustes da letra</h3>
         ${sl('lyricsSize', 'Tamanho', '', 70, 150, 5, ui.lyricsSize, '%')}
-        ${row('Cor da letra', 'Automática usa branco e a cor da capa', seg('lyricsColor', [['auto', 'Automática'], ['prata', 'Prata']], ui.lyricsColor))}
         ${row('Alinhamento', 'Nos estilos Padrão e Maré', seg('lyricsAlign', [['esquerda', 'Esquerda'], ['centro', 'Centro']], ui.lyricsAlign))}
         ${sw('lyricsBlur', 'Desfocar as outras linhas', 'Nos estilos Padrão e Maré, só a linha cantada fica nítida', ui.lyricsBlur)}
         ${sw('lyricsAuto', 'Compensar o atraso do fone', 'Desconta sozinho o atraso de fone Bluetooth e caixa de som', ui.lyricsAuto)}</div>`,
@@ -167,6 +168,10 @@ export function initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, preset
       setUI({ lyricsStyle: b.dataset.lystyle2 });
       root.querySelectorAll('[data-lystyle2]').forEach((x) => x.classList.toggle('sel', x === b));
     });
+    root.querySelectorAll('[data-lyf]').forEach((b) => b.onclick = () => {
+      setUI({ lyricsFont: b.dataset.lyf });
+      root.querySelectorAll('[data-lyf]').forEach((x) => x.classList.toggle('sel', x === b));
+    });
     if (tab === 'letra') stopDemo = lyricDemo(root.querySelector('#ly-demo'));
   }
 
@@ -177,7 +182,7 @@ export function initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, preset
     let key = '', v = null, raf = 0;
     const tick = () => {
       if (!stage.isConnected) { v?.destroy(); return; }
-      const k = [fixed || ui.lyricsStyle, ui.lyricsSize, ui.font].join();
+      const k = [fixed || ui.lyricsStyle, ui.lyricsSize, ui.lyricsFont, ui.font].join();
       if (k !== key) { key = k; v?.destroy(); v = mountLyrics(stage, { lines, style: fixed || ui.lyricsStyle, scale: ui.lyricsSize / 100 }); }
       v.draw(((performance.now() - t0) / 1000) % duration);
       raf = requestAnimationFrame(tick);

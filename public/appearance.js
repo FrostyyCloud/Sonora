@@ -23,8 +23,8 @@ export const DEFAULTS = {
   cardSize: 170,         // 130–240 px
   sidebar: 'full',       // full | compact
   player: 'docked',      // docked | floating
-  lyricsStyle: 'padrao', // padrao | mare | viva | palco | marca
-  lyricsColor: 'auto',   // auto | prata
+  lyricsStyle: 'padrao', // padrao | mare | viva
+  lyricsFont: 'robusta', // robusta | larga | reta | cartaz | leve
   lyricsAlign: 'esquerda', // esquerda | centro (Padrão e Maré)
   lyricsSize: 100,       // 70–150 %
   lyricsBlur: true,
@@ -65,8 +65,8 @@ export const ui = { ...DEFAULTS, ...load() };
 if (ui.homeTiles === false && !ui.homeHidden.includes('atalhos')) ui.homeHidden = [...ui.homeHidden, 'atalhos'];
 if (ui.hideRecents && !ui.homeHidden.includes('recentes')) ui.homeHidden = [...ui.homeHidden, 'recentes'];
 ui.homeTiles = true; ui.hideRecents = false;
-// 5.6: o estilo Padrão voltou e é o de fábrica. Quem escolheu outro (menos Maré, que era o de fábrica) fica com o seu
-if (!ui.lyricsV) { if (['mare', 'vinil'].includes(ui.lyricsStyle)) ui.lyricsStyle = 'padrao'; ui.lyricsV = 1; save(ui); }
+// 5.6: o estilo Padrão voltou e é o de fábrica. Quem escolheu Palavra viva fica com ela
+if (!ui.lyricsV) { if (ui.lyricsStyle !== 'viva') ui.lyricsStyle = 'padrao'; ui.lyricsV = 1; save(ui); }
 
 /** O que um tema muda. O resto (playlists, partes escondidas, letra) é da pessoa e não troca junto. */
 export const THEME_KEYS = ['surface', 'glass', 'grain', 'bg', 'bgColor', 'bgGradient', 'bgDim', 'bgBlur', 'accent', 'accentCustom', 'round', 'font', 'pulse', 'pulseAmt', 'reduceBlur', 'reduceMotion', 'seekStyle', 'playStyle', 'npCover', 'cardStyle'];
@@ -168,7 +168,7 @@ export function applyUI() {
   const v = shown();
   const b = document.body;
   const r = document.documentElement.style;
-  Object.assign(b.dataset, { surface: v.surface, bg: v.bg, round: v.round, density: v.density, sidebar: v.sidebar, player: v.player, lyalign: v.lyricsAlign, lycolor: v.lyricsColor, seek: v.seekStyle, play: v.playStyle, npcover: v.npCover, fpcover: v.fpCover, cards: v.cardStyle, font: v.font });
+  Object.assign(b.dataset, { surface: v.surface, bg: v.bg, round: v.round, density: v.density, sidebar: v.sidebar, player: v.player, lyalign: v.lyricsAlign, lyfont: v.lyricsFont, seek: v.seekStyle, play: v.playStyle, npcover: v.npCover, fpcover: v.fpCover, cards: v.cardStyle, font: v.font });
   b.classList.toggle('grain', !!v.grain);
   b.classList.toggle('font-legacy', v.font === 'pesada');
   b.classList.toggle('font-system', v.font === 'sistema');
