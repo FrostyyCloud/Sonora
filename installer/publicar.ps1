@@ -9,6 +9,9 @@ if ($canal -notmatch '^https://github\.com/([^/]+/[^/]+)/releases/latest/downloa
 $repo = $Matches[1]
 $ver = [regex]::Match([IO.File]::ReadAllText("$proj\Cargo.toml"), '(?m)^version = "([\d.]+)"').Groups[1].Value
 
+$env:Path += ";$env:ProgramFiles\GitHub CLI;$env:USERPROFILE\.cargo\bin"
+if (git -C $proj status --porcelain) { throw 'Há mudanças sem commit. O código publicado precisa ser o mesmo do instalador.' }
+
 if (-not $SemBuild) {
   Push-Location $proj
   $ErrorActionPreference = 'Continue'
@@ -30,6 +33,8 @@ if ($SoConferir) { return }
 
 gh release view "v$ver" --repo $repo *> $null
 if ($LASTEXITCODE -eq 0) { throw "A versão $ver já foi publicada. Aumente a versão no Cargo.toml." }
+git -C $proj push origin HEAD:main
+if ($LASTEXITCODE) { throw 'O código não subiu. Nada foi publicado.' }
 # sobe como rascunho e só publica com os dois arquivos lá: ninguém vê uma versão pela metade
 gh release create "v$ver" $exe $man --repo $repo --title "Sonora $ver" --notes-file "$proj\installer\novidades.txt" --draft
 if ($LASTEXITCODE) { throw 'O GitHub não aceitou os arquivos.' }

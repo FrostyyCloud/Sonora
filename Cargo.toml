@@ -3,6 +3,7 @@ name = "sonora"
 version = "5.5.0"
 edition = "2021"
 description = "Sonora: player de YouTube Music para PC (Rust + Tauri)"
+license = "GPL-3.0"
 authors = ["Team OverTakers", "Team77 Devs", "Cruzx7"]
 
 [build-dependencies]
