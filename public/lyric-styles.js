@@ -3,13 +3,13 @@
 // Linhas: { t, end, text, words: [{ w, start, dur }] } ou pausas { t, text: '', gapEnd }.
 
 export const LYRIC_STYLES = {
+  padrao: ['Padrão', 'As linhas sobem e cada palavra acende na hora em que é cantada'],
   mare: ['Maré', 'A letra sobe como onda e a palavra cantada se ergue'],
   viva: ['Palavra viva', 'Uma linha por vez, cada palavra nasce quando é cantada'],
   palco: ['Palco', 'Uma palavra gigante no centro, com luz de show'],
   marca: ['Marca-texto', 'Uma página, e a caneta passa atrás de cada palavra'],
-  vinil: ['Vinil', 'As palavras giram na borda do disco'],
 };
-export const lyricStyle = (id) => (LYRIC_STYLES[id] ? id : 'mare');
+export const lyricStyle = (id) => (LYRIC_STYLES[id] ? id : 'padrao');
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
@@ -47,60 +47,66 @@ function shrink(box, size, maxH, maxW, min = 16) {
   }
 }
 
-const STYLES = {
-  // ---------------------------------------------------------------- 1. Maré
-  mare({ stage, lines, W, H, scale, seek }) {
-    const col = el('div', 'col');
-    stage.style.setProperty('--fs', `${Math.max(15, Math.min(66, W * 0.066, H * 0.1)) * scale}px`);
-    const items = lines.map((l) => {
-      const d = el('div', 'l' + (l.words ? '' : ' gap'));
-      const spans = l.words ? writeWords(d, l.words) : [0, 1, 2].map(() => { const i = el('i'); d.append(i); return i; });
-      d.onclick = () => seek?.(l.t);
-      col.append(d);
-      return { d, spans, l };
+/** Coluna de linhas que sobe com a música. Padrão e Maré usam a mesma; o CSS dá a cara de cada um. */
+function column({ stage, lines, H, scale, seek }, size, wave) {
+  const col = el('div', 'col');
+  stage.style.setProperty('--fs', `${size * scale}px`);
+  const items = lines.map((l) => {
+    const d = el('div', 'l' + (l.words ? '' : ' gap'));
+    const spans = l.words ? writeWords(d, l.words) : [0, 1, 2].map(() => { const i = el('i'); d.append(i); return i; });
+    d.onclick = () => seek?.(l.t);
+    col.append(d);
+    return { d, spans, l };
+  });
+  stage.append(col);
+  const mid = items.map(({ d }) => d.offsetTop + d.offsetHeight / 2);
+  const anchor = H * 0.4;
+  let cur = -9, free = 0, timer = 0;
+  const place = (jump) => {
+    const i = Math.max(0, cur);
+    items.forEach(({ d }, j) => {
+      const n = Math.abs(j - i);
+      d.style.transitionDelay = jump || !wave || n > 6 ? '0s' : `${Math.max(0, Math.min(6, j - i + 1)) * 0.035}s`;
+      d.style.setProperty('--y', `${anchor - mid[i] - free}px`);
+      d.style.setProperty('--d', Math.min(5, n));
+      setClass(d, `l${items[j].l.words ? '' : ' gap'}${j === cur ? ' a' : j < cur ? ' p' : ''}${n > 7 && !free ? ' far' : ''}`);
     });
-    stage.append(col);
-    const mid = items.map(({ d }) => d.offsetTop + d.offsetHeight / 2);
-    const anchor = H * 0.4;
-    let cur = -9, free = 0, timer = 0;
-    const place = (jump) => {
-      const i = Math.max(0, cur);
-      items.forEach(({ d }, j) => {
-        const n = Math.abs(j - i);
-        d.style.transitionDelay = jump || n > 6 ? '0s' : `${Math.max(0, Math.min(6, j - i + 1)) * 0.035}s`;
-        d.style.setProperty('--y', `${anchor - mid[i] - free}px`);
-        d.style.setProperty('--d', Math.min(5, n));
-        setClass(d, `l${items[j].l.words ? '' : ' gap'}${j === cur ? ' a' : j < cur ? ' p' : ''}${n > 7 && !free ? ' far' : ''}`);
-      });
-    };
-    stage.onwheel = (e) => {
-      const min = mid[0] - mid[Math.max(0, cur)], max = mid[mid.length - 1] - mid[Math.max(0, cur)];
-      free = Math.max(min, Math.min(max, free + e.deltaY)) || 0.01;
-      stage.classList.add('free');
-      place(true);
-      clearTimeout(timer);
-      timer = setTimeout(() => { free = 0; stage.classList.remove('free'); place(); }, 3200);
-    };
-    return (t) => {
-      const i = lastStarted(lines, t, 't');
-      if (i !== cur) {
-        if (items[cur]?.l.words) items[cur].spans.forEach((s) => setClass(s, 'w'));
-        const jump = Math.abs(i - cur) > 2;
-        cur = i;
-        stage.classList.toggle('jump', jump);
-        place(jump);
-      }
-      const it = items[i];
-      if (!it) return;
-      if (it.l.words) mark(it.spans, it.l.words, t);
-      else {
-        const p = (t - it.l.t) / Math.max(0.5, it.l.gapEnd - it.l.t);
-        it.spans.forEach((s, n) => { s.style.opacity = (0.25 + 0.75 * Math.min(1, Math.max(0, p * 3.1 - n))).toFixed(2); });
-      }
-    };
-  },
+  };
+  stage.onwheel = (e) => {
+    const min = mid[0] - mid[Math.max(0, cur)], max = mid[mid.length - 1] - mid[Math.max(0, cur)];
+    free = Math.max(min, Math.min(max, free + e.deltaY)) || 0.01;
+    stage.classList.add('free');
+    place(true);
+    clearTimeout(timer);
+    timer = setTimeout(() => { free = 0; stage.classList.remove('free'); place(); }, 3200);
+  };
+  return (t) => {
+    const i = lastStarted(lines, t, 't');
+    if (i !== cur) {
+      if (items[cur]?.l.words) items[cur].spans.forEach((s) => setClass(s, 'w'));
+      const jump = Math.abs(i - cur) > 2;
+      cur = i;
+      stage.classList.toggle('jump', jump);
+      place(jump);
+    }
+    const it = items[i];
+    if (!it) return;
+    if (it.l.words) mark(it.spans, it.l.words, t);
+    else {
+      const p = (t - it.l.t) / Math.max(0.5, it.l.gapEnd - it.l.t);
+      it.spans.forEach((s, n) => { s.style.opacity = (0.25 + 0.75 * Math.min(1, Math.max(0, p * 3.1 - n))).toFixed(2); });
+    }
+  };
+}
 
-  // -------------------------------------------------------- 2. Palavra viva
+const STYLES = {
+  // -------------------------------------------------------------- 1. Padrão
+  padrao: (o) => column(o, Math.max(15, Math.min(44, o.W * 0.05, o.H * 0.075)), false),
+
+  // ---------------------------------------------------------------- 2. Maré
+  mare: (o) => column(o, Math.max(15, Math.min(66, o.W * 0.066, o.H * 0.1)), true),
+
+  // -------------------------------------------------------- 3. Palavra viva
   viva({ stage, sung, W, H, scale }) {
     let cur = -1, box = null, spans = [];
     const leave = () => { if (!box) return; const b = box; box = null; b.classList.add('bye'); setTimeout(() => b.remove(), 480); };
@@ -122,7 +128,7 @@ const STYLES = {
     };
   },
 
-  // --------------------------------------------------------------- 3. Palco
+  // --------------------------------------------------------------- 4. Palco
   palco({ stage, sung, W, H, scale, font }) {
     // palavras curtas demais para ler sozinhas (menos de 0,24 s) andam junto com a próxima
     const parts = [];
@@ -160,7 +166,7 @@ const STYLES = {
     };
   },
 
-  // --------------------------------------------------------- 4. Marca-texto
+  // --------------------------------------------------------- 5. Marca-texto
   marca({ stage, lines, W, H, scale, seek }) {
     const pages = [];
     let pg = null;
@@ -190,51 +196,9 @@ const STYLES = {
       for (const r of rows) mark(r.spans, r.l.words, t);
     };
   },
-
-  // --------------------------------------------------------------- 5. Vinil
-  vinil({ stage, sung, W, H, scale, cover, still }) {
-    const D = Math.min(Math.max(W * 0.98, H * 1.45), H * 2.4), fs = Math.min(96, W * 0.075, H * 0.15) * scale, rad = D / 2 - fs * 0.95;
-    stage.style.setProperty('--D', `${D}px`);
-    stage.style.setProperty('--fs', `${fs}px`);
-    const disc = el('div', 'disc'), label = el('div', 'label');
-    if (cover) label.style.backgroundImage = `url("${cover}")`;
-    disc.append(label);
-    stage.append(disc, el('div', 'needle'));
-    const words = [];
-    let a = 0;
-    sung.forEach((l) => l.words.forEach((w, j) => {
-      const s = el('span', 'w', w.w);
-      disc.append(s);
-      words.push({ s, t: w.start, end: w.start + w.dur, gap: j === l.words.length - 1 ? 1.1 : 0.3 });
-    }));
-    const sizes = words.map((w) => w.s.offsetWidth); // lê tudo de uma vez, antes de mexer em qualquer coisa
-    words.forEach((w, k) => { const arc = sizes[k] / rad; w.a = a + arc / 2; a += arc + (w.gap * fs) / rad; w.s.style.display = 'none'; });
-    let shown = new Set();
-    return (t) => {
-      const k = lastStarted(words, t, 't');
-      const p = k < 0 ? 0 : k, f = k > 0 ? (still ? 1 : ease((t - words[k].t) / 0.3)) : 1;
-      const from = words[Math.max(0, p - 1)], to = words[p];
-      if (!to) return;
-      const rot = k < 0 ? to.a : from.a + (to.a - from.a) * f;
-      if (!still) label.style.transform = `rotate(${(t * 33.3 * 6 / 5) % 360}deg)`;
-      const now = new Set();
-      for (let j = Math.max(0, p - 12); j < Math.min(words.length, p + 16); j++) {
-        const w = words[j], g = w.a - rot;
-        if (Math.abs(g) > 1.2) continue;
-        now.add(j);
-        if (!shown.has(j)) w.s.style.display = '';
-        const on = j === k && t < w.end + 0.15;
-        setClass(w.s, on ? 'w c' : j <= k ? 'w s' : 'w');
-        w.s.style.transform = `translate(-50%,-50%) rotate(${g.toFixed(4)}rad) translateY(${-rad}px)`;
-        w.s.style.setProperty('--o', Math.max(0.1, 1 - Math.abs(g) * 0.95).toFixed(2));
-      }
-      shown.forEach((j) => { if (!now.has(j)) words[j].s.style.display = 'none'; });
-      shown = now;
-    };
-  },
 };
 
-export function mountLyrics(stage, { lines, style, scale = 1, cover = '', seek = null }) {
+export function mountLyrics(stage, { lines, style, scale = 1, seek = null }) {
   const id = lyricStyle(style);
   const sung = lines.filter((l) => l.words?.length);
   let drawFn = null, last = 0;
@@ -246,8 +210,7 @@ export function mountLyrics(stage, { lines, style, scale = 1, cover = '', seek =
     const W = stage.clientWidth, H = stage.clientHeight;
     drawFn = null;
     if (!W || !H || !sung.length) return;
-    const still = document.body.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-    drawFn = STYLES[id]({ stage, lines, sung, W, H, scale, cover, seek, still, font: getComputedStyle(stage).fontFamily });
+    drawFn = STYLES[id]({ stage, lines, sung, W, H, scale, seek, font: getComputedStyle(stage).fontFamily });
     drawFn(last);
   };
   let rz = 0, size = '';

@@ -1,8 +1,10 @@
 // Sonora — aba Novidades: o que mudou em cada versão, com botão para experimentar.
 import { LYRIC_STYLES } from './lyric-styles.js';
 
-const VERSION = '5.5';
+const VERSION = '5.6';
 const NEW = [
+  ['Estilo Padrão de volta', 'A letra do jeito de antes, em linhas que sobem e palavras que acendem. É o estilo de fábrica; os outros quatro continuam a um clique.', 'Ver os estilos', '#/personalizar?t=letra'],
+  ['Cor prata', 'Na letra, com brilho de metal, e também como cor de destaque do app inteiro.', 'Escolher a cor', '#/personalizar?t=cores'],
   ['Letra por palavra', 'Quando a fonte traz o tempo de cada palavra, ela acende na hora em que é cantada. Quando não traz, a tela avisa que o tempo é estimado.', 'Ver os estilos', '#/personalizar?t=letra'],
   ['Página Personalizar', 'Temas, cores, letra, barra do player, formas, ordem do Início e o que aparece na tela. Dá para salvar seus temas e mandar para alguém.', 'Personalizar', '#/personalizar'],
   ['Busca de playlists muito maior', 'Agora aparecem as playlists da comunidade, as do YouTube e as do Spotify, com botão para mostrar mais.', 'Buscar playlists', '#/search?q=pagode&type=playlist'],

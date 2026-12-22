@@ -23,8 +23,9 @@ export const DEFAULTS = {
   cardSize: 170,         // 130–240 px
   sidebar: 'full',       // full | compact
   player: 'docked',      // docked | floating
-  lyricsStyle: 'mare',   // mare | viva | palco | marca | vinil
-  lyricsAlign: 'esquerda', // esquerda | centro (estilo Maré)
+  lyricsStyle: 'padrao', // padrao | mare | viva | palco | marca
+  lyricsColor: 'auto',   // auto | prata
+  lyricsAlign: 'esquerda', // esquerda | centro (Padrão e Maré)
   lyricsSize: 100,       // 70–150 %
   lyricsBlur: true,
   lyricsAuto: true,      // ajusta tamanho e sincronia da letra sozinho
@@ -64,6 +65,8 @@ export const ui = { ...DEFAULTS, ...load() };
 if (ui.homeTiles === false && !ui.homeHidden.includes('atalhos')) ui.homeHidden = [...ui.homeHidden, 'atalhos'];
 if (ui.hideRecents && !ui.homeHidden.includes('recentes')) ui.homeHidden = [...ui.homeHidden, 'recentes'];
 ui.homeTiles = true; ui.hideRecents = false;
+// 5.6: o estilo Padrão voltou e é o de fábrica. Quem escolheu outro (menos Maré, que era o de fábrica) fica com o seu
+if (!ui.lyricsV) { if (['mare', 'vinil'].includes(ui.lyricsStyle)) ui.lyricsStyle = 'padrao'; ui.lyricsV = 1; save(ui); }
 
 /** O que um tema muda. O resto (playlists, partes escondidas, letra) é da pessoa e não troca junto. */
 export const THEME_KEYS = ['surface', 'glass', 'grain', 'bg', 'bgColor', 'bgGradient', 'bgDim', 'bgBlur', 'accent', 'accentCustom', 'round', 'font', 'pulse', 'pulseAmt', 'reduceBlur', 'reduceMotion', 'seekStyle', 'playStyle', 'npCover', 'cardStyle'];
@@ -109,7 +112,7 @@ export const shown = () => (overlay ? { ...ui, ...overlay } : ui);
 
 export const THEMES = {
   Vermelho: '#fa2d48', Rosa: '#ff2d87', Roxo: '#a855f7', Azul: '#0a84ff',
-  Ciano: '#14c8d8', Verde: '#30d158', Laranja: '#ff9f0a', Dourado: '#d4a72c',
+  Ciano: '#14c8d8', Verde: '#30d158', Laranja: '#ff9f0a', Dourado: '#d4a72c', Prata: '#c3c8d1',
 };
 
 export const GRADIENTS = {
@@ -143,12 +146,14 @@ function hexToHsl(hex) {
 /** Define a cor de destaque a partir de uma matiz/saturação (usado também pela "cor da capa"). */
 export function setAccentHSL(h, s, l = 55) {
   const r = document.documentElement.style;
+  r.setProperty('--on-accent', l > 64 ? '#17181c' : '#fff'); // texto em cima da cor: escuro na prata
   r.setProperty('--accent', `hsl(${h} ${s}% ${l}%)`);
-  r.setProperty('--accent-grad', `linear-gradient(180deg, hsl(${h} ${s}% ${Math.min(l + 8, 80)}%), hsl(${h} ${s}% ${Math.max(l - 6, 25)}%))`);
+  r.setProperty('--accent-grad', `linear-gradient(180deg, hsl(${h} ${s}% ${Math.min(l + 8, 92)}%), hsl(${h} ${s}% ${Math.max(l - 6, 25)}%))`);
   r.setProperty('--accent-soft', `hsl(${h} ${s}% ${l}% / .16)`);
 }
 export function setAccentHex(hex) {
   const [h, s, l] = hexToHsl(hex);
+  if (s < 16) return setAccentHSL(h, s, Math.min(Math.max(l, 50), 84)); // prata e cinza ficam sem cor de verdade
   setAccentHSL(h, Math.max(s, 40), Math.min(Math.max(l, 42), 62));
 }
 
@@ -163,7 +168,7 @@ export function applyUI() {
   const v = shown();
   const b = document.body;
   const r = document.documentElement.style;
-  Object.assign(b.dataset, { surface: v.surface, bg: v.bg, round: v.round, density: v.density, sidebar: v.sidebar, player: v.player, lyalign: v.lyricsAlign, seek: v.seekStyle, play: v.playStyle, npcover: v.npCover, fpcover: v.fpCover, cards: v.cardStyle, font: v.font });
+  Object.assign(b.dataset, { surface: v.surface, bg: v.bg, round: v.round, density: v.density, sidebar: v.sidebar, player: v.player, lyalign: v.lyricsAlign, lycolor: v.lyricsColor, seek: v.seekStyle, play: v.playStyle, npcover: v.npCover, fpcover: v.fpCover, cards: v.cardStyle, font: v.font });
   b.classList.toggle('grain', !!v.grain);
   b.classList.toggle('font-legacy', v.font === 'pesada');
   b.classList.toggle('font-system', v.font === 'sistema');

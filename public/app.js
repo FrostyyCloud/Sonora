@@ -1622,7 +1622,7 @@ function renderLyrics() {
     box.innerHTML = '<div class="ly-stage"></div>' + tools;
     if ($('#fp').hidden) return; // monta quando a tela abrir
     lyrView = mountLyrics(box.firstChild, {
-      lines: lyr.synced, style: ui.lyricsStyle, scale: ui.lyricsSize / 100, cover: bigThumb(lyr.track?.thumb, 544),
+      lines: lyr.synced, style: ui.lyricsStyle, scale: ui.lyricsSize / 100,
       seek: (t) => { audio.currentTime = Math.max(0, t - lyrDelay()); if (audio.paused) player.toggle(); },
     });
     syncLyrics();
@@ -1638,8 +1638,12 @@ onUI(() => {
   lyrKey = k;
   if (!$('#fp').hidden) renderLyrics();
 });
-$('#fp-styles').innerHTML = Object.entries(LYRIC_STYLES).map(([k, [n, d]]) => `<button data-lystyle="${k}" title="${d}">${n}</button>`).join('');
-$('#fp-styles').onclick = (e) => { const b = e.target.closest('[data-lystyle]'); if (b) setUI({ lyricsStyle: b.dataset.lystyle }); };
+$('#fp-styles').innerHTML = Object.entries(LYRIC_STYLES).map(([k, [n, d]]) => `<button data-lystyle="${k}" title="${d}">${n}</button>`).join('') + '<button class="ly-silver" title="Letra prata" aria-label="Letra prata"><i></i></button>';
+onUI(() => $('.ly-silver').setAttribute('aria-pressed', ui.lyricsColor === 'prata'));
+$('.ly-silver').setAttribute('aria-pressed', ui.lyricsColor === 'prata');
+$('#fp-styles').onclick = (e) => {
+  if (e.target.closest('.ly-silver')) return setUI({ lyricsColor: ui.lyricsColor === 'prata' ? 'auto' : 'prata' });
+  const b = e.target.closest('[data-lystyle]'); if (b) setUI({ lyricsStyle: b.dataset.lystyle }); };
 
 // ---- bater o tempo: a pessoa aperta quando ouve a linha começar e o app acerta a sincronia ----
 function tapSync() {

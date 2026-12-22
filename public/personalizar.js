@@ -55,8 +55,9 @@ export function initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, preset
         <div class="choices ly-choices">${Object.entries(LYRIC_STYLES).map(([k, [n, d]]) => `<button class="choice ${lyricStyle(ui.lyricsStyle) === k ? 'sel' : ''}" data-lystyle2="${k}"><b>${n}</b><span>${d}</span></button>`).join('')}</div></div>
       <div class="setting"><h3>Ajustes da letra</h3>
         ${sl('lyricsSize', 'Tamanho', '', 70, 150, 5, ui.lyricsSize, '%')}
-        ${row('Alinhamento', 'No estilo Maré', seg('lyricsAlign', [['esquerda', 'Esquerda'], ['centro', 'Centro']], ui.lyricsAlign))}
-        ${sw('lyricsBlur', 'Desfocar as outras linhas', 'No estilo Maré, só a linha cantada fica nítida', ui.lyricsBlur)}
+        ${row('Cor da letra', 'Automática usa branco e a cor da capa', seg('lyricsColor', [['auto', 'Automática'], ['prata', 'Prata']], ui.lyricsColor))}
+        ${row('Alinhamento', 'Nos estilos Padrão e Maré', seg('lyricsAlign', [['esquerda', 'Esquerda'], ['centro', 'Centro']], ui.lyricsAlign))}
+        ${sw('lyricsBlur', 'Desfocar as outras linhas', 'Nos estilos Padrão e Maré, só a linha cantada fica nítida', ui.lyricsBlur)}
         ${sw('lyricsAuto', 'Compensar o atraso do fone', 'Desconta sozinho o atraso de fone Bluetooth e caixa de som', ui.lyricsAuto)}</div>`,
 
     player: () => `
@@ -177,7 +178,7 @@ export function initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, preset
     const tick = () => {
       if (!stage.isConnected) { v?.destroy(); return; }
       const k = [fixed || ui.lyricsStyle, ui.lyricsSize, ui.font].join();
-      if (k !== key) { key = k; v?.destroy(); v = mountLyrics(stage, { lines, style: fixed || ui.lyricsStyle, scale: ui.lyricsSize / 100, cover: 'cover.svg' }); }
+      if (k !== key) { key = k; v?.destroy(); v = mountLyrics(stage, { lines, style: fixed || ui.lyricsStyle, scale: ui.lyricsSize / 100 }); }
       v.draw(((performance.now() - t0) / 1000) % duration);
       raf = requestAnimationFrame(tick);
     };
