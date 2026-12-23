@@ -415,12 +415,12 @@ body[data-lycase="maiuscula"] .ly-stage { text-transform: uppercase; }
 .setting select { background: rgb(28 28 34); border: 1px solid var(--line); color: var(--text); border-radius: var(--r); padding: 8px 10px; font: inherit; }
 
 /* player oficial do YouTube: entra quando o som direto é recusado. Precisa ficar à vista, com pelo menos 200 px de altura */
-#yt-oficial { position: fixed; z-index: 45; right: 24px; bottom: calc(var(--player-h) + 22px); width: 356px; border-radius: calc(var(--r) + 4px); overflow: hidden; background: #0c0c0f; box-shadow: 0 0 0 1px rgb(255 255 255 / .12), 0 18px 44px rgb(0 0 0 / .5); animation: yo-in .28s cubic-bezier(.2, .9, .25, 1); }
+#yt-oficial { position: fixed; z-index: 45; right: 24px; bottom: calc(var(--player-h) + 22px); width: 200px; animation: yo-in .28s cubic-bezier(.2, .9, .25, 1); }
 @keyframes yo-in { from { opacity: 0; transform: translateY(14px); } }
 #yt-oficial.esq { right: auto; left: 24px; }
-#yt-oficial iframe { display: block; width: 100%; height: var(--yo-h, 200px); border: 0; }
-body.oficial-capa #fp-art { visibility: hidden; } body.oficial-capa .yo-bar button { display: none; }
-.yo-bar { display: flex; align-items: center; justify-content: space-between; padding: 5px 6px 5px 12px; font-size: 12.5px; font-weight: 600; color: rgb(255 255 255 / .75); }
-.yo-bar button { width: 30px; height: 26px; border-radius: 8px; font-size: 15px; } .yo-bar button:hover { background: rgb(255 255 255 / .14); }
-body:has(#fp:not([hidden])) #yt-oficial { bottom: auto; top: 92px; }
-body.oficial .view { padding-bottom: 270px; } body.oficial .rpanel .panel-body { padding-bottom: 250px; }
+#yt-oficial iframe { display: block; width: 100%; height: var(--yo-h, 200px); border: 0; background: #000; border-radius: calc(var(--r) + 4px); box-shadow: 0 14px 34px rgb(0 0 0 / .45); }
+/* o botão fica fora do vídeo e só aparece com o mouse perto */
+#yt-oficial button { position: absolute; right: 0; bottom: 100%; width: 34px; height: 30px; font-size: 15px; color: #fff; opacity: 0; transition: opacity .15s; text-shadow: 0 1px 4px #000; }
+#yt-oficial:hover button, #yt-oficial button:focus-visible { opacity: 1; }
+body.oficial-capa #fp-art { visibility: hidden; } body.oficial-capa #yt-oficial button { display: none; }
+body.oficial .view { padding-bottom: 240px; } body.oficial .rpanel .panel-body { padding-bottom: 220px; }

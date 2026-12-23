@@ -1,4 +1,7 @@
-﻿Versão 5.9
+﻿Versão 5.9.1
+- Quadro do YouTube menor e sem a barra de texto
+
+Versão 5.9
 - Música inteira: Opus direto primeiro e, se o YouTube recusar, o player oficial dele. O AAC cortado em 1 minuto acabou
 - Ajustes e Personalizar não esperam mais a resposta do YouTube para abrir
 - Início com mixes feitos do seu histórico, que funcionam sem internet

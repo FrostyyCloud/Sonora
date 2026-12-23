@@ -31,8 +31,8 @@ export function initOficial(audio) {
     document.body.classList.toggle('oficial-capa', on);
     if (!on) { if (card.style.length) card.removeAttribute('style'); return; }
     const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
-    const h = Math.max(200, r.width * 9 / 16) + 36;
-    const css = `left:${r.left / z}px;right:auto;bottom:auto;top:${(r.top + Math.max(0, r.height - h) / 2) / z}px;width:${r.width / z}px;--yo-h:${(h - 36) / z}px;animation:none`;
+    const h = Math.max(200, r.width * 9 / 16);
+    const css = `left:${r.left / z}px;right:auto;bottom:auto;top:${(r.top + Math.max(0, r.height - h) / 2) / z}px;width:${r.width / z}px;--yo-h:${h / z}px;animation:none`;
     if (card.dataset.css !== css || !card.style.length) { card.dataset.css = css; card.style.cssText = css; }
   }
   function close() {
@@ -89,7 +89,7 @@ export function initOficial(audio) {
     if (frame) { say('loadVideoById', id, at); return; }
     card = document.createElement('div');
     card.id = 'yt-oficial';
-    card.innerHTML = '<div class="yo-bar"><span>Tocando pelo YouTube</span><button type="button" title="Mudar de lado" aria-label="Mudar o vídeo de lado">⇄</button></div>';
+    card.innerHTML = '<button type="button" title="Mudar de lado" aria-label="Mudar o vídeo de lado">⇄</button>';
     card.classList.toggle('esq', localStorage.getItem('oficial-lado') === 'esq');
     card.querySelector('button').onclick = () => localStorage.setItem('oficial-lado', card.classList.toggle('esq') ? 'esq' : 'dir');
     frame = document.createElement('iframe');
