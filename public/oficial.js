@@ -4,7 +4,7 @@ const HOST = 'https://www.youtube.com';
 const STATE = { fim: 0, tocando: 1, pausado: 2, carregando: 3 };
 
 export function initOficial(audio) {
-  let card = null, frame = null, info = null, timer = 0, pending = null, leaving = 0;
+  let card = null, frame = null, info = null, timer = 0, pending = null, leaving = 0, placing = 0;
   const real = {};
   for (const k of ['currentTime', 'duration', 'paused', 'ended', 'volume', 'playbackRate', 'src']) real[k] = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, k);
   const rawPlay = audio.play.bind(audio), rawPause = audio.pause.bind(audio);
@@ -22,7 +22,22 @@ export function initOficial(audio) {
     // espera um pouco: se a próxima também vier por aqui, o quadro é o mesmo e nada pisca
     leaving = setTimeout(close, 6000);
   }
+  /** Na tela cheia o vídeo fica no lugar da capa, para não tapar a letra. */
+  function place() {
+    if (!card) return;
+    const fp = document.querySelector('#fp'), art = document.querySelector('#fp-art');
+    const r = fp && !fp.hidden && art ? art.getBoundingClientRect() : null;
+    const on = !!r && r.width >= 200;
+    document.body.classList.toggle('oficial-capa', on);
+    if (!on) { if (card.style.length) card.removeAttribute('style'); return; }
+    const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
+    const h = Math.max(200, r.width * 9 / 16) + 36;
+    const css = `left:${r.left / z}px;right:auto;bottom:auto;top:${(r.top + Math.max(0, r.height - h) / 2) / z}px;width:${r.width / z}px;--yo-h:${(h - 36) / z}px;animation:none`;
+    if (card.dataset.css !== css || !card.style.length) { card.dataset.css = css; card.style.cssText = css; }
+  }
   function close() {
+    clearInterval(placing);
+    document.body.classList.remove('oficial-capa');
     clearTimeout(leaving);
     card?.remove();
     card = frame = null;
@@ -84,6 +99,9 @@ export function initOficial(audio) {
     frame.src = `${HOST}/embed/${encodeURIComponent(id)}?enablejsapi=1&autoplay=1&playsinline=1&rel=0&start=${Math.floor(at)}&origin=${encodeURIComponent(location.origin)}`;
     card.append(frame);
     document.body.append(card);
+    place();
+    clearInterval(placing);
+    placing = setInterval(place, 200);
     frame.onload = () => { const hi = () => info && frame && !info.began && (frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1 }), HOST), setTimeout(hi, 400)); hi(); };
   });
 }
