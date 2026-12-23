@@ -137,6 +137,17 @@ fn e<T: std::fmt::Display>(x: T) -> String {
 }
 
 // ---------- consultas ----------
+/// O resultado em destaque: o artista, se a pessoa digitou o nome dele; se não, a primeira música.
+fn best(q: &str, songs: &[Value], artists: &[Value]) -> Option<Value> {
+    let clean = |x: &str| x.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let q = clean(q);
+    let name = |v: &Value| clean(v["title"].as_str().unwrap_or(""));
+    artists.iter().find(|a| !q.is_empty() && name(a) == q)
+        .or_else(|| songs.first().filter(|t| name(t).contains(&q)))
+        .or_else(|| artists.iter().find(|a| q.len() >= 3 && name(a).contains(&q)))
+        .or(songs.first()).or(artists.first()).cloned()
+}
+
 pub async fn search(root: &Path, q: &str, ty: &str) -> Result<Value, String> {
     let rp = init(root).await?;
     let qy = rp.query();
@@ -147,7 +158,9 @@ pub async fn search(root: &Path, q: &str, ty: &str) -> Result<Value, String> {
         "album" => qy.music_search_albums(q).await.map_err(e)?.items.items.iter().map(album_item).collect(),
         "playlist" => qy.music_search_playlists(q, false).await.map_err(e)?.items.items.iter().map(playlist_item).collect(),
         _ => {
-            let r = qy.music_search_main(q).await.map_err(e)?;
+            // a busca geral traz poucas músicas e sem o nome do cantor: as músicas vêm da busca própria delas
+            let (r, songs) = tokio::join!(qy.music_search_main(q), qy.music_search_tracks(q));
+            let r = r.map_err(e)?;
             let (mut s, mut a, mut al, mut p) = (vec![], vec![], vec![], vec![]);
             for m in &r.items.items {
                 match m {
@@ -158,7 +171,12 @@ pub async fn search(root: &Path, q: &str, ty: &str) -> Result<Value, String> {
                     _ => {}
                 }
             }
+            if let Ok(x) = songs {
+                let full: Vec<Value> = x.items.items.iter().map(track).collect();
+                if !full.is_empty() { s = full; }
+            }
             let mut sections = vec![];
+            if let Some(top) = best(q, &s, &a) { sections.push(json!({ "title": "Melhor resultado", "kind": "top", "top": top, "items": s.iter().take(5).collect::<Vec<_>>() })); s.drain(..s.len().min(5)); }
             for (title, kind, list) in [("Músicas", "song", s), ("Artistas", "artist", a), ("Álbuns", "album", al), ("Playlists", "playlist", p)] {
                 if !list.is_empty() {
                     sections.push(json!({ "title": title, "kind": kind, "items": list }));
@@ -328,8 +346,6 @@ pub async fn resolve_link(root: &Path, raw: &str) -> Result<Value, String> {
 pub struct Source {
     pub url: String, pub mime: String, pub codec: String, pub bitrate: u32, pub itag: u32, pub size: u64,
     pub loudness_db: Option<f32>, pub channels: u8, pub rate: u32, pub ua: String, pub expires: Instant,
-    /// Só o começo toca: o YouTube corta daqui em diante.
-    pub ate: Option<u64>,
 }
 static SRC: Mutex<Option<HashMap<String, Source>>> = Mutex::new(None);
 
@@ -383,7 +399,7 @@ async fn from_client(id: &str, client: &str, test: bool, hq: bool) -> Result<Sou
         codec: if mime.contains("opus") { "Opus".into() } else if mime.contains("mp4a") { "AAC".into() } else { mime.clone() },
         url, mime, itag, size, bitrate: (f["bitrate"].as_u64().unwrap_or(0) / 1000) as u32, rate: f["sampleRate"].as_u64().unwrap_or(0) as u32,
         loudness_db: f["loudnessDb"].as_f64().map(|x| x as f32), channels: f["channels"].as_u64().unwrap_or(2) as u8,
-        ua: UA.into(), expires: Instant::now() + Duration::from_secs(left), ate: None,
+        ua: UA.into(), expires: Instant::now() + Duration::from_secs(left),
     })
 }
 fn ready(id: &str) -> Option<Source> {
@@ -393,7 +409,7 @@ fn ready(id: &str) -> Option<Source> {
 /// O YouTube está pedindo login para provar que não é robô. Enquanto durar, ninguém insiste.
 struct Recusa { ate: Instant, passo: usize, testando: bool }
 static RECUSA: Mutex<Option<Recusa>> = Mutex::new(None);
-const ESPERAS_MIN: [u64; 4] = [10, 20, 40, 60];
+const ESPERAS_MIN: [u64; 4] = [10, 20, 30, 30];
 const AVISO: &str = "O YouTube pediu login para confirmar que você não é um bot";
 
 fn e_recusa(m: &str) -> bool { let m = m.to_lowercase(); m.contains(" bot") || m.contains("robô") }
@@ -434,8 +450,6 @@ pub async fn audio_source(root: &Path, id: &str) -> Result<Source, String> {
     SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), s.clone());
     Ok(s)
 }
-/// Quando o YouTube corta, é este tanto que ele deixa passar (perto de um minuto).
-const COMECO: u64 = 1_000_000;
 /// "Tentar de novo" apertado pela pessoa: um pedido só, e no máximo um por minuto.
 pub async fn tentar(id: &str) -> Result<(), String> {
     static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
@@ -463,7 +477,7 @@ async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
             if g.map_or(true, |t| t < Instant::now()) { *g = Some(Instant::now() + Duration::from_secs(600)); }
         } }
     }
-    // Igual às versões 4.0 a 5.0: sem conta, VISIONOS primeiro (entrega a música inteira) e o IOS por último.
+    // Igual às versões 4.0 a 5.0: sem conta, VISIONOS primeiro (entrega a música inteira, em Opus).
     if !recusando(id) {
         let mut robo = 0;
         for c in ["VISIONOS", "ANDROID_VR", "TV_SIMPLY"] {
@@ -475,21 +489,14 @@ async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
                     why.get_or_insert(m);
                 }
             }
-            // dois avisos de robô: nas próximas músicas vai direto ao IOS, e tenta estes de novo mais tarde
+            // dois avisos de robô: nas próximas músicas nem pergunta, e tenta estes de novo mais tarde
             if robo >= 2 { recusou(); break; }
         }
     }
-    match from_client(id, "IOS", false, false).await {
-        Ok(mut s) => {
-            if s.size > COMECO && !opens(&s.url, s.size).await {
-                s.ate = Some(COMECO);
-                s.expires = s.expires.min(Instant::now() + Duration::from_secs(1200)); // logo procura a inteira de novo
-            }
-            return Ok(s);
-        }
-        Err(m) => { eprintln!("som IOS: {m}"); why.get_or_insert(m); }
-    }
+    // Recusado: devolve na hora, e a tela toca pelo player oficial. O AAC do IOS vem cortado perto de 1 minuto, então não serve.
     if RECUSA.lock().unwrap().is_some() { return Err(AVISO.into()); }
+    // o IOS só entra se o arquivo vier inteiro
+    match from_client(id, "IOS", true, false).await { Ok(s) => return Ok(s), Err(m) => { eprintln!("som IOS: {m}"); why.get_or_insert(m); } }
     // músicas que pedem login
     for c in ["YTMUSIC", "TV"] {
         match from_client(id, c, true, false).await { Ok(s) => return Ok(s), Err(m) => eprintln!("som {c}: {m}") }
@@ -500,7 +507,7 @@ async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
     Ok(Source {
         rate: 0, url: a.url.clone(), mime: a.mime.clone(), codec: format!("{:?}", a.codec), bitrate: a.average_bitrate.max(a.bitrate) / 1000,
         itag: a.itag, size: a.size, loudness_db: a.loudness_db, channels: a.channels.unwrap_or(2), ua: rp.query().user_agent(p.client_type).to_string(),
-        expires: Instant::now() + Duration::from_secs(p.expires_in_seconds.max(120) as u64), ate: None,
+        expires: Instant::now() + Duration::from_secs(p.expires_in_seconds.max(120) as u64),
     })
 }
 
@@ -522,5 +529,19 @@ mod som {
     fn reconhece_recusa() {
         assert!(e_recusa("Faça login para confirmar que você não é um bot") && e_recusa(AVISO));
         assert!(!e_recusa("Faixa indisponível") && !e_recusa("O YouTube não liberou o arquivo (IOS)"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn destaque_da_busca() {
+        let (songs, arts) = (vec![json!({ "title": "Billie Jean" })], vec![json!({ "title": "Michael Jackson" })]);
+        assert_eq!(best("michael  jackson", &songs, &arts).unwrap()["title"], "Michael Jackson");
+        assert_eq!(best("billie", &songs, &arts).unwrap()["title"], "Billie Jean");
+        assert_eq!(best("jackson", &songs, &arts).unwrap()["title"], "Michael Jackson");
+        assert_eq!(best("outra coisa", &songs, &arts).unwrap()["title"], "Billie Jean");
+        assert!(best("x", &[], &[]).is_none());
     }
 }

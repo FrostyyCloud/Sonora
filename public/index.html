@@ -32,7 +32,7 @@
     (function () {
       var get = function (u) { window.__pre[u] = fetch(u).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); };
       ['/api/config', '/api/profile', '/api/favorites', '/api/my-playlists', '/api/downloads'].forEach(get);
-      if (!location.hash || location.hash === '#/home' || location.hash === '#/') { get('/api/home'); get('/api/history/recent?limit=20'); }
+      if (!location.hash || location.hash === '#/home' || location.hash === '#/') { get('/api/home'); get('/api/para-voce'); get('/api/history/recent?limit=20'); }
     })();
   </script>
 </head>

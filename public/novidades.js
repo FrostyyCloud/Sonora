@@ -1,8 +1,15 @@
 // Sonora — aba Novidades: o que mudou em cada versão, com botão para experimentar.
 import { LYRIC_STYLES } from './lyric-styles.js';
 
-const VERSION = '5.8';
+const VERSION = '5.9';
 const NEW = [
+  ['Música inteira', 'O som direto em Opus vem primeiro. Se o YouTube recusar, a música toca inteira pelo player oficial dele, no canto da tela. O AAC cortado em 1 minuto acabou.', '', ''],
+  ['Mixes do seu histórico', 'O Início agora monta listas com o que você já ouviu: a da hora do dia, as que você mais repetiu, as que você largou, descobertas e favoritas esquecidas. Funciona sem internet.', 'Ver no Início', '#/home'],
+  ['Muito mais para personalizar', 'Seu próprio degradê, tom de cor nos painéis, cor tirada da sua imagem, qualquer fonte do PC, menu na direita, barra de tempo no topo, cor da letra, tema de dia e de noite, 6 temas novos e visual surpresa. Errou? Desfazer.', 'Personalizar', '#/personalizar'],
+  ['Caixa de comandos', 'Aperte Ctrl + K em qualquer tela. Digite uma música, uma playlist, uma tela ou uma ação e aperte Enter.', '', ''],
+  ['Repetir um trecho', 'Aperte L no começo do trecho e L de novo no fim: ele repete até você apertar L outra vez. Também está no painel do equalizador.', '', ''],
+  ['Replay maior', 'Calendário de 6 meses, dia da semana, comparação com o período anterior e os cantores novos para você. Dá para salvar tudo como imagem.', 'Abrir o Replay', '#/stats?days=30'],
+  ['Busca melhor', 'As músicas agora aparecem com o cantor e a duração, e o melhor resultado vem em destaque.', '', ''],
   ['Aleatório da lista inteira', 'Ligue o aleatório e todas as músicas da playlist entram, também as que vêm antes da que você escolheu. O que tocou há pouco vai mais para o fim, e o mesmo cantor não toca duas vezes seguidas quando dá para evitar. Desligue e a ordem da playlist volta.', '', ''],
   ['Muito mais leve', 'Com imagem de fundo e fundo que pulsa, a tela travava. Agora o vidro sai pronto do Rust. Atrás de um jogo, o Sonora quase não desenha.', '', ''],
   ['Só som direto', 'O player do YouTube saiu do Sonora, e os anúncios dele foram junto. Se o YouTube cortar uma música, toca o começo e o Sonora passa para a próxima.', '', ''],

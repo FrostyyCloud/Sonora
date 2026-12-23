@@ -14,6 +14,7 @@ mod sincronia;
 mod mobile;
 mod more;
 mod net;
+mod paravoce;
 mod playlists;
 mod store;
 mod yt;
@@ -75,7 +76,14 @@ fn main() {
         .setup(|app| {
             let _ = contas::APP.set(app.handle().clone());
             let url: tauri::Url = format!("http://127.0.0.1:{}/", port()).parse().unwrap();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url));
+            // só na versão de desenvolvimento: os testes mexem na janela do próprio Sonora
+            #[cfg(debug_assertions)]
+            let w = match std::env::var("SONORA_TESTE") {
+                Ok(p) => w.position(-4000.0, 0.0).focused(false).skip_taskbar(true).additional_browser_args(&format!("--mute-audio --remote-debugging-port={p} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion")),
+                Err(_) => w,
+            };
+            w
                 .title("Sonora")
                 .inner_size(1286.0, 721.0)
                 .min_inner_size(900.0, 600.0)

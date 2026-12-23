@@ -574,7 +574,7 @@ async fn yt_source(St(st): S, P(id): P<String>) -> R {
     let s = crate::yt::audio_source(&st.root, &id).await.map_err(ApiErr)?;
     ok(json!({
         "local": false, "codec": s.codec, "bitrate": s.bitrate, "itag": s.itag, "loudnessDb": s.loudness_db,
-        "sampleRate": s.rate, "mime": s.mime, "client": "rust", "channels": s.channels, "size": s.size, "parcial": s.ate.is_some(),
+        "sampleRate": s.rate, "mime": s.mime, "client": "rust", "channels": s.channels, "size": s.size,
     }))
 }
 async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response {
@@ -595,8 +595,7 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
         let start: u64 = a.parse().unwrap_or(0);
         let mut end: u64 = b.parse().unwrap_or(start + 4 * 1024 * 1024 - 1);
         if src.size > 0 { end = end.min(src.size - 1).min(start + 4 * 1024 * 1024 - 1); }
-        // daqui em diante o YouTube corta: para o player, o arquivo termina ali, e ele toca tudo o que chegou
-        let fim = src.ate.unwrap_or(src.size);
+        let fim = src.size;
         if fim > 0 {
             if start >= fim { return (StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{fim}"))]).into_response(); }
             end = end.min(fim - 1);
@@ -718,6 +717,8 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/stats", get(extra::stats_get))
         .route("/api/library/known", get(extra::known_get))
         .route("/api/mixes", get(extra::mixes))
+        .route("/api/para-voce", get(crate::paravoce::mixes))
+        .route("/api/replay", get(crate::paravoce::replay))
         .route("/api/backup", get(extra::backup_get).post(extra::backup_post))
         .route("/api/account", get(extra::account_info))
         .route("/api/account/cookie", post(extra::account_cookie))

@@ -44,6 +44,20 @@ export const DEFAULTS = {
   hidden: [],            // partes escondidas (ver PARTS)
   homeOrder: [],         // ordem do Início (ver HOME_PARTS)
   homeHidden: [],
+  gradColors: '#3b82f6,#a855f7,#14b8a6', // as três cores do degradê da pessoa
+  tint: 0,               // 0–60 %: cor de destaque misturada nos painéis
+  panelDark: 0,          // 0–80 %: escurece os painéis
+  roundPx: 12,           // 0–28 px, com round = 'livre'
+  fontName: '',          // fonte instalada no PC, com font = 'minha'
+  rowStyle: 'lisa',      // lisa | zebra | risco
+  hover: 'padrao',       // padrao | zoom | nada
+  sidePos: 'esquerda',   // esquerda | direita
+  seekPos: 'meio',       // meio | topo
+  lyricsColor: 'branca', // branca | capa | destaque
+  lyricsGap: 100,        // 60–200 %
+  lyricsCase: 'normal',  // normal | maiuscula
+  greet: '',             // frase no topo do Início
+  autoTheme: { on: false, day: '', night: '', from: 7, to: 18 },
   css: '',               // CSS da própria pessoa
   savedThemes: [],
   lib: {},               // pastas, fixadas, "manter baixada" e tema por playlist
@@ -68,13 +82,21 @@ ui.homeTiles = true; ui.hideRecents = false;
 // 5.6: o estilo Padrão voltou e é o de fábrica. Quem escolheu Palavra viva fica com ela
 if (!ui.lyricsV) { if (ui.lyricsStyle !== 'viva') ui.lyricsStyle = 'padrao'; ui.lyricsV = 1; save(ui); }
 
+/** Nome de fonte sem nada que possa escapar do CSS. */
+export const cleanFont = (n) => String(n || '').replace(/[^\p{L}\d ._-]/gu, '').trim().slice(0, 39);
+/** O degradê com as três cores da pessoa. */
+export const myGradient = (c) => { const [a, b, d] = (/^#[\da-f]{6}(,#[\da-f]{6}){2}$/i.test(c) ? c : DEFAULTS.gradColors).split(','); return `radial-gradient(65% 60% at 12% 5%, ${a}cc, transparent 70%), radial-gradient(60% 60% at 90% 25%, ${b}cc, transparent 70%), radial-gradient(75% 60% at 50% 108%, ${d}cc, transparent 70%), #0a0a10`; };
+export const gradientOf = (v) => (v.bgGradient === 'meu' ? myGradient(v.gradColors) : (GRADIENTS[v.bgGradient] || GRADIENTS.aurora)[1]);
+
 /** O que um tema muda. O resto (playlists, partes escondidas, letra) é da pessoa e não troca junto. */
-export const THEME_KEYS = ['surface', 'glass', 'grain', 'bg', 'bgColor', 'bgGradient', 'bgDim', 'bgBlur', 'accent', 'accentCustom', 'round', 'font', 'pulse', 'pulseAmt', 'reduceBlur', 'reduceMotion', 'seekStyle', 'playStyle', 'npCover', 'cardStyle'];
+export const THEME_KEYS = ['surface', 'glass', 'grain', 'bg', 'bgColor', 'bgGradient', 'bgDim', 'bgBlur', 'accent', 'accentCustom', 'round', 'font', 'pulse', 'pulseAmt', 'reduceBlur', 'reduceMotion', 'seekStyle', 'playStyle', 'npCover', 'cardStyle', 'gradColors', 'tint', 'panelDark', 'roundPx', 'fontName', 'rowStyle', 'hover', 'seekPos'];
 /** Só deixa passar chaves conhecidas e do tipo certo (um tema pode vir de outra pessoa). */
 export function cleanTheme(p) {
   const out = {};
   for (const k of THEME_KEYS) if (typeof p?.[k] === typeof DEFAULTS[k] && String(p[k]).length < 40) out[k] = p[k];
   for (const k of ['bgColor', 'accentCustom']) if (out[k] && !/^#[\da-f]{6}$/i.test(out[k])) delete out[k];
+  if (out.gradColors && !/^#[\da-f]{6}(,#[\da-f]{6}){2}$/i.test(out.gradColors)) delete out.gradColors;
+  if (out.fontName) out.fontName = cleanFont(out.fontName);
   if (out.bg === 'image') delete out.bg; // a imagem fica no PC de quem criou
   return out;
 }
@@ -92,14 +114,17 @@ export const PARTS = [
   ['qualidade', 'Player', 'Qualidade do áudio', '#quality, #fp-quality'], ['timer', 'Player', 'Timer para dormir', '#btn-sleep'], ['eq', 'Player', 'Equalizador', '#btn-fx'],
   ['mini', 'Player', 'Mini player', '#btn-pip'], ['letra', 'Player', 'Botão da letra', '#btn-lyrics'], ['fila', 'Player', 'Botão da fila', '#btn-queue'],
   ['cheia', 'Player', 'Botão de tela cheia', '#btn-full'], ['volume', 'Player', 'Volume', '#mute, #volume'], ['embaralhar', 'Player', 'Embaralhar', '#shuffle'], ['repetir', 'Player', 'Repetir', '#repeat'],
+  ['ctrlk', 'Menu', 'Botão Ctrl K na busca', '#cmd-open'], ['beta', 'Menu', 'Selo Beta', '.beta-badge'], ['filtros', 'Menu', 'Filtros da biblioteca', '.lib-chips'],
   ['album', 'Listas', 'Nome do álbum', '.track .t-album, .track-head span:nth-child(4)'], ['duracao', 'Listas', 'Duração', '.track .t-dur, .track-head span:nth-child(5)'],
   ['capas', 'Listas', 'Capa de cada música', '.track img'], ['numero', 'Listas', 'Número da faixa', '.track .t-n'],
 ];
-export const HOME_PARTS = [['atalhos', 'Atalhos'], ['recentes', 'Tocadas recentemente'], ['mixes', 'Mixes para você'], ['feed', 'Recomendações do YouTube Music'], ['radios', 'Rádios']];
+export const HOME_PARTS = [['atalhos', 'Atalhos'], ['paravoce', 'Mixes do seu histórico'], ['recentes', 'Tocadas recentemente'], ['mixes', 'Mixes para você'], ['feed', 'Recomendações do YouTube Music'], ['radios', 'Rádios']];
 export function homeOrder() {
   const all = HOME_PARTS.map((x) => x[0]);
   const o = ui.homeOrder.filter((k) => all.includes(k));
-  return [...o, ...all.filter((k) => !o.includes(k))];
+  // parte nova entra logo depois da que vem antes dela na ordem de fábrica
+  for (const k of all) if (!o.includes(k)) o.splice(o.indexOf(all[all.indexOf(k) - 1]) + 1, 0, k);
+  return o;
 }
 /** Tema temporário (o da playlist aberta): aparece por cima, sem mudar as escolhas da pessoa. */
 let overlay = null;
@@ -113,6 +138,7 @@ export const shown = () => (overlay ? { ...ui, ...overlay } : ui);
 export const THEMES = {
   Vermelho: '#fa2d48', Rosa: '#ff2d87', Roxo: '#a855f7', Azul: '#0a84ff',
   Ciano: '#14c8d8', Verde: '#30d158', Laranja: '#ff9f0a', Dourado: '#d4a72c', Prata: '#c3c8d1',
+  Coral: '#ff6b5e', Lima: '#a3d936', Menta: '#3ddbb0', Índigo: '#6366f1', Vinho: '#b3264a', Areia: '#cdb38b',
 };
 
 export const GRADIENTS = {
@@ -168,7 +194,7 @@ export function applyUI() {
   const v = shown();
   const b = document.body;
   const r = document.documentElement.style;
-  Object.assign(b.dataset, { surface: v.surface, bg: v.bg, round: v.round, density: v.density, sidebar: v.sidebar, player: v.player, lyalign: v.lyricsAlign, lyfont: v.lyricsFont, seek: v.seekStyle, play: v.playStyle, npcover: v.npCover, fpcover: v.fpCover, cards: v.cardStyle, font: v.font });
+  Object.assign(b.dataset, { surface: v.surface, bg: v.bg, round: v.round, density: v.density, sidebar: v.sidebar, player: v.player, lyalign: v.lyricsAlign, lyfont: v.lyricsFont, seek: v.seekStyle, play: v.playStyle, npcover: v.npCover, fpcover: v.fpCover, cards: v.cardStyle, font: v.font, rows: v.rowStyle, hover: v.hover, side: v.sidePos, seekpos: v.seekPos, lycolor: v.lyricsColor, lycase: v.lyricsCase });
   b.classList.toggle('grain', !!v.grain);
   b.classList.toggle('font-legacy', v.font === 'pesada');
   b.classList.toggle('font-system', v.font === 'sistema');
@@ -180,7 +206,13 @@ export function applyUI() {
   r.setProperty('--bg-dim', String(v.bgDim / 100));
   r.setProperty('--bg-blur', `${v.bgBlur}px`);
   r.setProperty('--bg-color', v.bgColor);
-  r.setProperty('--bg-grad', (GRADIENTS[v.bgGradient] || GRADIENTS.aurora)[1]);
+  r.setProperty('--bg-grad', gradientOf(v));
+  r.setProperty('--tint', `${v.tint}%`);
+  r.setProperty('--panel-dark', String(v.panelDark / 100));
+  r.setProperty('--ly-gap', String(v.lyricsGap / 100));
+  for (const [k, n] of [['--r', v.roundPx], ['--r-lg', Math.round(v.roundPx * 1.6)]]) v.round === 'livre' ? b.style.setProperty(k, `${n}px`) : b.style.removeProperty(k);
+  const mine = v.font === 'minha' && cleanFont(v.fontName);
+  mine ? b.style.setProperty('--font', `"${mine}", "Segoe UI", sans-serif`) : b.style.removeProperty('--font');
   // Só pede a imagem ao servidor quando ela é o fundo escolhido (evita erro 404 à toa).
   r.setProperty('--bg-img', v.bg === 'image' ? `url("${v.bgBlur < 8 ? '/api/background?v=' + v.bgVersion : `/api/blur?w=640&s=1&b=${(v.bgBlur * .06).toFixed(1)}&u=${encodeURIComponent('/api/background?v=' + v.bgVersion)}`}")` : 'none');
   // O vidro dos painéis é uma cópia mais borrada do fundo, pronta do Rust. Borrar ao vivo derrubava os quadros.
@@ -210,7 +242,29 @@ export const onUI = (fn) => listeners.push(fn);
 /** Verdadeiro se já havia escolhas salvas neste navegador antes de abrir o app. */
 export const hadSavedUI = (() => { try { return !!localStorage.getItem(KEY); } catch { return false; } })();
 
+// ---------- desfazer: guarda como o app estava antes de cada mudança de visual ----------
+const NOT_LOOK = new Set(['savedThemes', 'lib', 'autoplay', 'lyricsV', 'autoTheme', 'bgVersion']);
+const past = [];
+let lastKey = '', lastAt = 0;
+function remember(patch) {
+  const keys = Object.keys(patch).filter((k) => k in DEFAULTS && !NOT_LOOK.has(k) && JSON.stringify(patch[k]) !== JSON.stringify(ui[k]));
+  if (!keys.length) return;
+  const key = keys.join(), now = Date.now();
+  // arrastar um controle conta como uma mudança só
+  if (key !== lastKey || now - lastAt > 900) { past.push(Object.fromEntries(keys.map((k) => [k, ui[k]]))); if (past.length > 40) past.shift(); }
+  lastKey = key; lastAt = now;
+}
+export const canUndo = () => past.length > 0;
+export function undoUI() {
+  const p = past.pop();
+  if (!p) return false;
+  lastKey = '';
+  Object.assign(ui, p); save(ui); applyUI(); listeners.forEach((fn) => fn(ui));
+  return true;
+}
+
 export function setUI(patch) {
+  remember(patch);
   Object.assign(ui, patch);
   save(ui);
   applyUI();
@@ -219,6 +273,7 @@ export function setUI(patch) {
 
 /** Volta a aparência ao original. O que é da pessoa (temas salvos, pastas, playlists) fica. */
 export function resetUI() {
+  remember(DEFAULTS);
   const keep = { lib: ui.lib, savedThemes: ui.savedThemes };
   for (const k of Object.keys(ui)) delete ui[k];
   Object.assign(ui, DEFAULTS, keep);

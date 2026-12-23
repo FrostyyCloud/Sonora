@@ -1,4 +1,15 @@
-﻿Versão 5.8
+﻿Versão 5.9
+- Música inteira: Opus direto primeiro e, se o YouTube recusar, o player oficial dele. O AAC cortado em 1 minuto acabou
+- Ajustes e Personalizar não esperam mais a resposta do YouTube para abrir
+- Início com mixes feitos do seu histórico, que funcionam sem internet
+- Caixa de comandos com Ctrl + K
+- Personalizar cresceu: seu degradê, tom nos painéis, fontes do PC, menu na direita, tema de dia e de noite, visual surpresa e desfazer
+- Repetir um trecho da música com a tecla L
+- Replay com calendário, comparação, cantores novos e imagem para salvar
+- Busca mostra o cantor e a duração, com o melhor resultado em destaque
+- Telas arrumadas: barra lateral, Ajustes, Personalizar, Rádios e Replay
+
+Versão 5.8
 - Aleatório: a playlist inteira entra, também as músicas que vêm antes da escolhida
 - Aleatório: o que tocou há pouco vai para o fim, e o cantor não repete em seguida quando dá
 - O botão de aleatório liga e desliga, e desligado volta a ordem da playlist

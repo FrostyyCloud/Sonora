@@ -3,6 +3,7 @@
 // fundo que pulsa, várias contas no PC, atualização automática e Registro.
 // O app.js entrega os ajudantes dele em initModules(ctx) e este arquivo cuida do resto.
 
+import { radioIcon } from './extras.js';
 export function initModules(c) {
   const { api, view, $, esc, ICON, toast, store, ui, setUI, resetUI, routes, trackList, nextListKey, player, loading, heroHTML, mosaicHTML, loadMyPlaylists, audio, getAnalyser, SET_CATS, sw, sl, row, getMe, openWizard } = c;
   const log = (cat, msg, data) => window.sonoraLog?.action(cat, msg, data);
@@ -46,7 +47,7 @@ export function initModules(c) {
   // =====================================================================
   let radioCat = null;
   const getRadios = async () => (radioCat ||= await api('/radios'));
-  const radioTile = (r) => `<button class="radio-tile" data-radio="${esc(r.id)}" style="--a:${r.a};--b:${r.b}" title="${esc(r.desc)}"><span class="rt-ic">${ICON.radio}</span><b>${esc(r.name)}</b><span>${esc(r.desc)}</span><i class="rt-play">${ICON.play}</i></button>`;
+  const radioTile = (r) => `<button class="radio-tile" data-radio="${esc(r.id)}" style="--a:${r.a};--b:${r.b}" title="${esc(r.desc)}"><span class="rt-ic">${radioIcon(r.id)}</span><b>${esc(r.name)}</b><span>${esc(r.desc)}</span><i class="rt-play">${ICON.play}</i></button>`;
   async function playRadio(id, name) {
     toast(`Montando a rádio “${name}”…`);
     log('rádio', `Tocar rádio: ${name}`);
@@ -417,6 +418,12 @@ export function initModules(c) {
     { id: 'brasa', name: 'Brasa', desc: 'Vermelho e dourado intensos', preview: 'linear-gradient(135deg,#ef4444,#f59e0b 60%,#7f1d1d)', patch: { surface: 'liquid', glass: 50, bg: 'gradient', bgGradient: 'ember', bgDim: 40, accent: 'Dourado', round: 'media', font: 'pesada', pulse: true, pulseAmt: 70 } },
     { id: 'capa', name: 'Cinema', desc: 'Fundo e cor seguem a capa', preview: 'linear-gradient(135deg,#b45309,#7c2d12 60%,#1c1917)', patch: { surface: 'liquid', glass: 70, bg: 'cover', bgDim: 50, bgBlur: 90, accent: 'Cor da capa', round: 'media', font: 'padrao', pulse: true, pulseAmt: 50 } },
     { id: 'retro', name: 'Retrô', desc: 'Cantos retos, fonte pesada', preview: 'linear-gradient(135deg,#be185d,#facc15)', patch: { surface: 'opaque', bg: 'solid', bgColor: '#1a1033', accent: 'Rosa', round: 'reto', font: 'pesada', pulse: false } },
+    { id: 'vinil', name: 'Vinil', desc: 'Disco girando, tom de vinho', preview: 'linear-gradient(135deg,#b3264a,#1c1210)', patch: { surface: 'frosted', glass: 50, bg: 'cover', bgDim: 60, bgBlur: 90, accent: 'Vinho', tint: 14, round: 'media', npCover: 'disco', seekStyle: 'onda' } },
+    { id: 'cafe', name: 'Café', desc: 'Marrom quente, com serifa', preview: 'linear-gradient(135deg,#cdb38b,#4a2c1a 60%,#17100c)', patch: { surface: 'frosted', glass: 40, bg: 'gradient', bgGradient: 'meu', gradColors: '#7c4a21,#a16207,#451a03', bgDim: 55, accent: 'Areia', tint: 10, round: 'media', font: 'serifa' } },
+    { id: 'menta', name: 'Menta', desc: 'Verde fresco, bem redondo', preview: 'linear-gradient(135deg,#3ddbb0,#0b3b3a)', patch: { surface: 'liquid', glass: 60, bg: 'gradient', bgGradient: 'meu', gradColors: '#0f766e,#3ddbb0,#155e75', bgDim: 60, accent: 'Menta', round: 'livre', roundPx: 22, hover: 'zoom' } },
+    { id: 'uva', name: 'Uva', desc: 'Índigo e roxo, barra no topo', preview: 'linear-gradient(135deg,#6366f1,#7e22ce 60%,#1e1033)', patch: { surface: 'frosted', glass: 55, bg: 'gradient', bgGradient: 'meu', gradColors: '#4338ca,#7e22ce,#be185d', bgDim: 55, accent: 'Índigo', tint: 12, round: 'redondo', seekPos: 'topo' } },
+    { id: 'terminal', name: 'Terminal', desc: 'Preto, lima e letra de código', preview: 'linear-gradient(135deg,#a3d936,#000 45%)', patch: { surface: 'opaque', bg: 'none', accent: 'Lima', round: 'reto', font: 'codigo', rowStyle: 'zebra', seekStyle: 'pontos', hover: 'nada' } },
+    { id: 'gelo', name: 'Gelo', desc: 'Prata limpo, linhas com risco', preview: 'linear-gradient(135deg,#e2e8f0,#64748b 55%,#0f172a)', patch: { surface: 'frosted', glass: 70, bg: 'gradient', bgGradient: 'meu', gradColors: '#64748b,#94a3b8,#1e293b', bgDim: 65, accent: 'Prata', round: 'media', rowStyle: 'risco' } },
     { id: 'leve', name: 'Leve', desc: 'Para PCs fracos: sem desfoque', preview: 'linear-gradient(135deg,#3f3f46,#111827)', patch: { surface: 'opaque', reduceBlur: true, reduceMotion: true, bg: 'solid', bgColor: '#111827', accent: 'Azul', round: 'media', font: 'sistema', pulse: false } },
   ];
 

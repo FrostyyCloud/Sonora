@@ -1,11 +1,13 @@
 // Sonora — interface do player (visual inspirado no Spotify e no BitChord).
-import { ui, setUI, resetUI, THEMES, GRADIENTS, SOLIDS, setAccentHSL, applyAccent, DEFAULTS, onUI, hadSavedUI } from './appearance.js';
+import { initExtras } from './extras.js';
+import { ui, setUI, undoUI, resetUI, THEMES, GRADIENTS, SOLIDS, setAccentHSL, applyAccent, DEFAULTS, onUI, hadSavedUI } from './appearance.js';
 import { initModules } from './modules.js';
 import { initComunidade } from './comunidade.js';
 import { mountLyrics, LYRIC_STYLES, LYRIC_FONTS, lyricStyle, lyricFont } from './lyric-styles.js';
-import { initPersonalizar } from './personalizar.js';
+import { TABS, initPersonalizar } from './personalizar.js';
 import { initContas } from './contas.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
+import { initOficial } from './oficial.js';
 import { initNovidades } from './novidades.js';
 import { initBuscaPlaylists } from './busca-playlists.js';
 const $ = (s, el = document) => el.querySelector(s);
@@ -14,6 +16,7 @@ const IN_SHELL = !!window.sonoraShell?.isShell;
 if (IN_SHELL) document.body.classList.add('shell');
 const view = $('#view');
 const audio = $('#audio');
+initOficial(audio);
 
 // ---------- utilidades ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -291,9 +294,34 @@ window.addEventListener('hashchange', route);
 window.addEventListener('online', () => route());
 
 // ---------- telas ----------
+let paraVoce = []; // mixes feitos no PC, só com o histórico (src/paravoce.rs)
+/** Atalhos do topo: suas listas. As músicas recentes já têm a fileira delas logo abaixo. */
+function tilesHTML() {
+  const tile = (href, art, name) => `<a class="tile" href="${href}">${art}<span class="t-name">${esc(name)}</span><span class="t-play">${ICON.play}</span></a>`;
+  const pic = (u) => `<img loading="lazy" decoding="async" src="${esc(bigThumb(u, 120))}" alt="">`;
+  const out = [tile('#/favorites', `<span class="t-ph fav">${ICON.starFill}</span>`, 'Favoritas'), tile('#/downloads', `<span class="t-ph dl">${ICON.dl}</span>`, 'Baixadas')];
+  for (const p of allPlaylists()) out.push(p.src === 'minhas' ? tile(`#/mypl/${esc(p.id)}`, `<span class="t-ph" style="overflow:hidden">${mosaicHTML(p)}</span>`, p.title) : tile(`#/playlist/${esc(p.id)}`, pic(p.thumb), p.title));
+  for (const x of saved) out.push(tile(`#/${x.kind}/${esc(x.id)}`, pic(x.thumb), x.title));
+  // poucas listas: completa com telas, para não repetir as músicas da fileira de baixo
+  if (out.length < 4) out.push(tile('#/radios', `<span class="t-ph rd">${ICON.radio}</span>`, 'Rádios'), tile('#/stats', `<span class="t-ph rp">${ICON.chart}</span>`, 'Replay'));
+  return out.slice(0, out.length >= 8 ? 8 : 4).join('');
+}
+function paraVoceHTML() {
+  if (!paraVoce.length) return '';
+  const [first, ...rest] = paraVoce;
+  const cov = (m) => `<span class="pv-cov">${mosaicHTML({ thumbs: m.thumbs.map((u) => bigThumb(u, 226)) })}</span>`;
+  const play = (m) => `<button class="pv-play" data-mix-play="${esc(m.id)}" title="Tocar ${esc(m.title)}">${ICON.play}</button>`;
+  return `<section class="pv ${rest.length ? '' : 'solo'}" data-home="paravoce">
+    <a class="pv-big" href="#/mix/${esc(first.id)}"><span class="pv-bg" style="background-image:url('${esc(soft(first.thumb))}')"></span>${cov(first)}
+      <span class="pv-tx"><b>${esc(first.title)}</b><span>${esc(first.subtitle)}</span><small>${first.tracks.length} músicas</small></span>${play(first)}</a>
+    ${rest.length ? `<div class="pv-side n${rest.length}">${rest.map((m) => `<a class="pv-sm" href="#/mix/${esc(m.id)}">${cov(m)}<span class="pv-tx"><b>${esc(m.title)}</b><span>${esc(m.subtitle)}</span></span>${play(m)}</a>`).join('')}</div>` : ''}</section>`;
+}
+const findMix = (id) => paraVoce.find((m) => m.id === id) || mixes.find((m) => m.id === id);
+
 async function renderHome() {
   loading();
-  const [data, recentList] = await Promise.all([api('/home'), api('/history/recent?limit=20').catch(() => [])]);
+  const [data, recentList, pv] = await Promise.all([api('/home'), api('/history/recent?limit=20').catch(() => []), api('/para-voce').catch(() => [])]);
+  paraVoce = pv;
   if (data.offline || !navigator.onLine) {
     await refreshDownloads();
     const local = recentList.filter((t) => onPc(t.id));
@@ -308,22 +336,14 @@ async function renderHome() {
   const greet = h < 5 ? 'Boa noite' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
   const filter = homeFilter;
   const keep = (it) => filter === 'all' || (filter === 'song' && it.kind === 'song') || it.kind === filter;
-  let html = `<div class="home"><h1 class="page-title">${greet}${me.exists ? ', ' + esc(me.name.split(' ')[0]) : ''}</h1>`;
+  let html = `<div class="home"><h1 class="page-title">${ui.greet ? esc(ui.greet) : greet + (me.exists ? ', ' + esc(me.name.split(' ')[0]) : '')}</h1>`;
 
   if (ui.homeChips) {
     html += `<div class="chips">${[['all', 'Tudo'], ['playlist', 'Playlists'], ['album', 'Álbuns'], ['song', 'Músicas']]
       .map(([k, l]) => `<button class="chip ${k === filter ? 'active' : ''}" data-home-filter="${k}">${l}</button>`).join('')}</div>`;
   }
 
-  // Atalhos rápidos (como no Spotify): Favoritas, Baixadas, playlists suas e o que você ouviu por último.
-  if (filter === 'all') {
-    const tiles = [];
-    tiles.push(`<a class="tile" href="#/favorites"><span class="t-ph fav">${ICON.starFill}</span><span class="t-name">Favoritas</span><span class="t-play">${ICON.play}</span></a>`);
-    for (const p of myPlaylists.slice(0, 2)) tiles.push(`<a class="tile" href="#/mypl/${esc(p.id)}"><span class="t-ph" style="overflow:hidden">${mosaicHTML(p)}</span><span class="t-name">${esc(p.title)}</span><span class="t-play">${ICON.play}</span></a>`);
-    for (const t of recentList.slice(0, 8 - tiles.length)) { const key = reg(t); tiles.push(`<div class="tile" data-key="${esc(key)}"><img decoding="async" src="${esc(bigThumb(t.thumb, 120))}" alt=""><span class="t-name">${esc(t.title)}</span><span class="t-play">${ICON.play}</span></div>`); }
-    if (tiles.length < 8) for (const it of data.sections[0]?.items.slice(0, 8 - tiles.length) || []) { const key = reg(it); tiles.push(`<div class="tile" data-key="${esc(key)}"><img decoding="async" src="${esc(bigThumb(it.thumb, 120))}" alt=""><span class="t-name">${esc(it.title)}</span><span class="t-play">${ICON.play}</span></div>`); }
-    html += `<div class="tiles" data-home="atalhos">${tiles.join('')}</div>`;
-  }
+  if (filter === 'all') html += `<div class="tiles" data-home="atalhos" id="home-tiles">${tilesHTML()}</div>` + paraVoceHTML();
 
   const shelf = (title, items, extra = '') => `<div class="shelf-head"><h2>${title}</h2><button data-expand>Mostrar tudo</button></div><div class="row ${extra}">${items}</div>`;
   if (recentList.length && filter !== 'album' && filter !== 'playlist') {
@@ -391,8 +411,8 @@ async function renderSearch(_, params) {
       const t = sec.top;
       const key = reg(t);
       html += `<h2>Melhor resultado</h2><div class="top-result">
-        <div class="top-card ${t.kind}" data-key="${esc(key)}"><div class="bg" style="background-image:url('${esc(soft(t.thumb))}')"></div><img src="${esc(t.thumb)}" alt="">
-          <div class="tc-title">${esc(t.title)}</div><div class="tc-sub">${esc(t.subtitle || kindLabel[t.kind])}</div></div>
+        <div class="top-card ${t.kind}" data-key="${esc(key)}"><div class="bg" style="background-image:url('${esc(soft(t.thumb))}')"></div><img src="${esc(bigThumb(t.thumb, 300))}" alt="">
+          <div class="tc-title">${esc(t.title)}</div><div class="tc-sub">${esc([kindLabel[t.kind], t.kind === 'song' ? artistNames(t) : t.subtitle].filter(Boolean).join(' de ').replace(/^(Artista|Álbum|Playlist) de /, '$1, '))}</div></div>
         <div>${trackList(sec.items.filter((i) => i.kind === 'song').slice(0, 5), { compact: true, context: ctx })}</div></div>`;
     } else if (type === 'song' || sec.kind === 'song') {
       html += (sec.title ? `<h2>${esc(sec.title)}</h2>` : '') + trackList(sec.items.filter((i) => i.kind === 'song'), { context: ctx });
@@ -533,7 +553,7 @@ async function renderLibrary() {
 // ---------- playlists da conta do YouTube ----------
 let ytLib = [], loginWarned = false;
 async function loadYtLib() {
-  try { const l = await api('/library'); ytLib = (l.sections || []).flatMap((s) => s.items || []); renderLibList(); if (l.expired && !loginWarned) { loginWarned = true; toast('O YouTube recusou seu login. Entre de novo em Configurações, Conta.'); } return l; } catch { return { loggedIn: false, sections: [] }; }
+  try { const l = await api('/library'); ytLib = (l.sections || []).flatMap((s) => s.items || []); renderLibList(); if ($('#home-tiles')) $('#home-tiles').innerHTML = tilesHTML(); if (l.expired && !loginWarned) { loginWarned = true; toast('O YouTube recusou seu login. Entre de novo em Configurações, Conta.'); } return l; } catch { return { loggedIn: false, sections: [] }; }
 }
 const ytEditable = (p) => p.kind === 'playlist';
 async function setHidden(id, hidden) {
@@ -845,8 +865,13 @@ async function renderSettings(_, params) {
   const pers = location.hash.startsWith('#/personalizar') || params?.get('c') === 'aparencia';
   const tab = PERS.tabOf(params);
   const cat = pers ? 'aparencia' : params?.get('c') || 'perfil';
-  loading();
-  const [cfg, acc] = await Promise.all([api('/config'), api('/account')]);
+  // mudou uma opção na mesma aba: redesenha sem piscar e sem pular para o topo
+  const same = view.querySelector('.settings')?.dataset.tab === cat + tab ? view.scrollTop : -1;
+  if (same < 0) loading();
+  const here = location.hash;
+  // só a aba Contas precisa saber do login: essa resposta vem do YouTube e pode demorar
+  const [cfg, acc] = await Promise.all([api('/config'), cat === 'conta' ? api('/account') : null]);
+  if (location.hash !== here) return; // a pessoa já foi para outra tela
   window.__cfg = cfg;
   const nav = pers ? PERS.nav(tab) : `<nav class="set-nav">${SET_CATS.map(([k, l, ic]) => `<a href="#/settings?c=${k}" class="${k === cat ? 'active' : ''}">${ICON[ic]}<span>${l}</span></a>`).join('')}</nav>`;
   const hint = '<div class="live-hint">' + ICON.sliders + ' As mudanças aparecem na hora, no app inteiro.</div>';
@@ -895,7 +920,7 @@ async function renderSettings(_, params) {
   }
 
   if (cat === 'atalhos') {
-    const keys = [['Espaço', 'Tocar / pausar'], ['Ctrl + → / ←', 'Próxima / anterior'], ['→ / ←', 'Avançar / voltar 10 s'], ['↑ / ↓', 'Volume'], ['M', 'Mudo'], ['F', 'Favoritar'], ['S', 'Embaralhar a fila'], ['R', 'Repetir'], ['Q', 'Fila'], ['E', 'Equalizador'], ['P', 'Mini player flutuante'], ['I', 'Informações técnicas'], ['Ctrl + F', 'Buscar'], ['Ctrl + L', 'Letra em tela cheia'], ['Esc', 'Fecha a tela de reprodução'], ['Clique direito', 'Menu da música']];
+    const keys = [['Espaço', 'Tocar / pausar'], ['Ctrl + → / ←', 'Próxima / anterior'], ['→ / ←', 'Avançar / voltar 10 s'], ['↑ / ↓', 'Volume'], ['M', 'Mudo'], ['F', 'Favoritar'], ['S', 'Embaralhar a fila'], ['R', 'Repetir'], ['Q', 'Fila'], ['E', 'Equalizador'], ['P', 'Mini player flutuante'], ['I', 'Informações técnicas'], ['L', 'Repetir um trecho: começo, fim, parar'], ['Ctrl + K', 'Caixa de comandos'], ['Ctrl + F', 'Buscar'], ['Ctrl + L', 'Letra em tela cheia'], ['Esc', 'Fecha a tela de reprodução'], ['Clique direito', 'Menu da música']];
     body = `<div class="setting"><h3>Atalhos de teclado</h3><p>As teclas de mídia do teclado também funcionam.</p>
       ${keys.map(([k, d]) => `<div class="sw-row"><div class="sw-text"><b>${d}</b></div><kbd>${k}</kbd></div>`).join('')}</div>`;
   }
@@ -951,11 +976,14 @@ async function renderSettings(_, params) {
   if (cat === 'creditos') body = creditsHTML();
   if (cat === 'sobre') body = MOD.aboutBeta() + body;
 
-  view.innerHTML = `<div><h1 class="page-title">${pers ? 'Personalizar' : cat === 'creditos' ? 'Créditos' : 'Ajustes'}</h1><div class="settings-wrap">${nav}<div class="settings">${body}</div></div></div>`;
+  view.innerHTML = `<div><h1 class="page-title">${pers ? 'Personalizar' : cat === 'creditos' ? 'Créditos' : 'Ajustes'}</h1><div class="settings-wrap">${nav}<div class="settings" data-tab="${cat + tab}">${body}</div></div></div>`;
+  if (same > 0) view.scrollTop = same;
   wireSettings(cat, cfg);
   wireSettingsExtra(cat, cfg);
   if (MOD.isNewCat(cat)) MOD.renderCat(cat, view.querySelector('.settings'), cfg);
   if (cat === 'sobre') MOD.wireAbout(view.querySelector('.settings'));
+  const set = view.querySelector('.settings');
+  if (!pers) set?.classList.toggle('cols', set.querySelectorAll(':scope > .setting').length > 2);
 }
 
 // ====================================================================
@@ -1169,7 +1197,7 @@ function wireSettings(cat, cfg) {
   const root = view.querySelector('.settings');
   const reload = () => renderSettings(null, new URLSearchParams(location.hash.split('?')[1] || ''));
   const save = async (patch) => { window.__cfg = await api('/config', { method: 'POST', body: patch }); player.normalize = window.__cfg.normalize; player.applyVolume(); toast('Salvo'); };
-  const toggles = { pulse: 'check', pulseAmt: 'range', glass: 'range', grain: 'check', bgDim: 'range', bgBlur: 'range', cardSize: 'range', lyricsSize: 'range', lyricsAuto: 'check', lyricsBlur: 'check', reduceMotion: 'check', reduceBlur: 'check', homeChips: 'check', homeTiles: 'check', hideRecents: 'check', autoplay: 'check', autoPerf: 'check', notifyTrack: 'check', playerSize: 'range', textSize: 'range', fpBlur: 'range', fpLight: 'range', queueCover: 'check' };
+  const toggles = { pulse: 'check', pulseAmt: 'range', glass: 'range', grain: 'check', bgDim: 'range', bgBlur: 'range', cardSize: 'range', lyricsSize: 'range', lyricsAuto: 'check', lyricsBlur: 'check', reduceMotion: 'check', reduceBlur: 'check', homeChips: 'check', homeTiles: 'check', hideRecents: 'check', autoplay: 'check', autoPerf: 'check', notifyTrack: 'check', playerSize: 'range', textSize: 'range', fpBlur: 'range', fpLight: 'range', queueCover: 'check', tint: 'range', panelDark: 'range', roundPx: 'range', lyricsGap: 'range' };
 
   // controles que mudam uma opção de aparência
   for (const [id, kind] of Object.entries(toggles)) {
@@ -1179,7 +1207,7 @@ function wireSettings(cat, cfg) {
       const v = kind === 'check' ? el.checked : Number(el.value);
       setUI({ [id]: v });
       const out = root.querySelector('#' + id + '-v');
-      if (out) out.textContent = el.value + ({ pulseAmt: '%', glass: '%', bgDim: '%', lyricsSize: '%', bgBlur: ' px', cardSize: ' px', playerSize: ' px', fpBlur: ' px', textSize: '%', fpLight: '%' }[id] || '');
+      if (out) out.textContent = el.value + ({ pulseAmt: '%', glass: '%', bgDim: '%', lyricsSize: '%', bgBlur: ' px', cardSize: ' px', playerSize: ' px', fpBlur: ' px', textSize: '%', fpLight: '%', tint: '%', panelDark: '%', lyricsGap: '%', roundPx: ' px' }[id] || '');
     };
   }
   root.querySelectorAll('[data-seg]').forEach((g) => g.onclick = (e) => {
@@ -1192,7 +1220,7 @@ function wireSettings(cat, cfg) {
   });
   root.querySelectorAll('[data-surface]').forEach((b) => b.onclick = () => { setUI({ surface: b.dataset.surface }); reload(); });
   root.querySelectorAll('[data-bg]').forEach((b) => b.onclick = () => { setUI({ bg: b.dataset.bg }); reload(); });
-  root.querySelectorAll('[data-grad]').forEach((b) => b.onclick = () => { setUI({ bgGradient: b.dataset.grad }); root.querySelectorAll('[data-grad]').forEach((x) => x.classList.toggle('sel', x === b)); });
+  root.querySelectorAll('[data-grad]').forEach((b) => b.onclick = () => { setUI({ bgGradient: b.dataset.grad }); reload(); });
   root.querySelectorAll('[data-solid]').forEach((b) => b.onclick = () => { setUI({ bgColor: b.dataset.solid }); reload(); });
   root.querySelector('#bg-color')?.addEventListener('input', (e) => setUI({ bgColor: e.target.value }));
   root.querySelectorAll('[data-accent]').forEach((b) => b.onclick = () => {
@@ -1448,7 +1476,7 @@ const player = {
 
   toggle() {
     if (!this.current) return;
-    if (audio.error) return this.load(true, audio.currentTime || this.startAt || 0); // a última música falhou ao abrir o app
+    if (audio.error && !audio.oficial) return this.load(true, audio.currentTime || this.startAt || 0); // a última música falhou ao abrir o app
     if (audio.paused) audio.play().catch(() => {}); else audio.pause();
   },
   next(auto = false) {
@@ -1584,24 +1612,30 @@ audio.addEventListener('error', async () => {
   const t = player.current;
   if (!t || !audio.src || !wantPlay) return;
   wantPlay = false;
-  let why = '', part = false;
-  const heard = audio.currentTime;
-  try { part = (await api('/source/' + t.id)).parcial; } catch (e) { why = e.message; }
-  if (player.current?.id !== t.id) return;
-  // o YouTube só mandou o começo, e ele já tocou todo
-  if (part && heard > 5) { toast(`O YouTube só liberou o começo de “${t.title}”.`); return player.next(false); }
-  const refused = /bot|sign in|login|403|bloquead|não liberou/i.test(why);
-  // o YouTube recusou: insistir na fila inteira só pioraria. Vai direto para a próxima que está no PC
-  if (refused || !navigator.onLine) {
+  const at = audio.currentTime || player.startAt || 0;
+  if (!navigator.onLine) {
     failsInRow = 0;
     await refreshSaved();
     if (player.current?.id !== t.id) return;
     const i = player.queue.findIndex((x, k) => k > player.index && onPc(x.id));
-    if (i > 0) { toast(navigator.onLine ? `O YouTube recusou “${t.title}”. Tocando a próxima que está no PC.` : 'Sem internet. Tocando a próxima que está no PC.'); player.index = i; player.load(true); return; }
-    return showPlayError(navigator.onLine ? 'O YouTube recusou esta música agora. O Sonora volta a tentar mais tarde.' : 'Sem internet. As músicas que estão no PC continuam tocando.');
+    if (i > 0) { toast('Sem internet. Tocando a próxima que está no PC.'); player.index = i; player.load(true); return; }
+    return showPlayError('Sem internet. As músicas que estão no PC continuam tocando.');
   }
+  // o som direto não veio (ou parou no meio): o player oficial continua do mesmo ponto, com a música inteira
+  let blocked = false;
+  $('#play').classList.add('buffering');
+  try {
+    await audio.tocarOficial(t.id, at);
+    failsInRow = 0;
+    Object.assign($('#quality'), { hidden: false, className: 'quality', textContent: 'YouTube' });
+    $('#fp-quality').textContent = 'YouTube';
+    return;
+  } catch (e) { blocked = !!e.blocked; }
+  if (player.current?.id !== t.id) return;
+  $('#play').classList.remove('buffering');
+  if (blocked) toast(`O dono de “${t.title}” só deixa tocar no site do YouTube.`);
   if (++failsInRow >= 3) { failsInRow = 0; return showPlayError('Várias músicas seguidas não tocaram. Veja a internet e tente de novo.'); }
-  toast('Não deu para tocar esta música, indo para a próxima');
+  if (!blocked) toast('Não deu para tocar esta música, indo para a próxima');
   setTimeout(() => player.next(true), 1200);
 });
 function showPlayError(msg) {
@@ -1733,7 +1767,7 @@ function buildWordTimes(lines, duration) {
 }
 
 // Ajuste automático: desconta o atraso real da saída de áudio do PC (Bluetooth, fones, etc.)
-const outLatency = () => { try { return ui.lyricsAuto && actx ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
+const outLatency = () => { try { return ui.lyricsAuto && actx && !audio.oficial ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
 const lyrDelay = () => ((window.__cfg?.lyricsDelay || 0) / 1000) + (lyr.offset || 0) - outLatency();
 
 // depois de pular na música, a letra reencontra o trecho na hora
@@ -2195,7 +2229,7 @@ document.addEventListener('click', async (e) => {
     const l = listOf(x);
     if (!l) return;
     const i = Number(x.dataset.index);
-    const isCollection = /^#\/(album|playlist|favorites|downloads|mypl|stats)/.test(location.hash);
+    const isCollection = /^#\/(album|playlist|favorites|downloads|mypl|stats|mix)/.test(location.hash);
     if (isCollection) player.playList(l.tracks, i, { context: l.context, closed: true });
     else player.playList([l.tracks[i]], 0, { radio: true, context: l.context });
     return;
@@ -2507,7 +2541,7 @@ audio.addEventListener('playing', () => {
 audio.addEventListener('timeupdate', () => {
   const left = (audio.duration - audio.currentTime) / (audio.playbackRate || 1);
   const hasNext = player.repeat !== 'off' || player.index < player.queue.length - 1 || player.radioSeed;
-  if (fx.fade > 0 && nodes && !fadingOut && hasNext && player.repeat !== 'one' && !sleep.endOfTrack && left > 0.6 && left <= fx.fade && !audio.paused && !audio.seeking) {
+  if (fx.fade > 0 && nodes && !audio.oficial && !fadingOut && hasNext && player.repeat !== 'one' && !sleep.endOfTrack && left > 0.6 && left <= fx.fade && !audio.paused && !audio.seeking) {
     fadingOut = true;
     startCrossfade(left);
   }
@@ -2819,7 +2853,7 @@ player.updateNowPlaying = function () {
 
 let analyser = null, silentFor = 0, skipping = false;
 setInterval(() => {
-  if (!fx.skipSilence || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
+  if (!fx.skipSilence || audio.oficial || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
   const an = getAnalyser();
   if (!an) return;
   const buf = new Float32Array(an.fftSize);
@@ -2955,8 +2989,9 @@ async function fillMixes() {
 }
 routes.mix = async (id) => {
   loading();
-  if (!mixes.length) mixes = await api('/mixes').catch(() => []);
-  const m = mixes.find((x) => x.id === id);
+  if (id.startsWith('pv-')) { if (!findMix(id)) paraVoce = await api('/para-voce').catch(() => []); }
+  else if (!mixes.length) mixes = await api('/mixes').catch(() => []);
+  const m = findMix(id);
   if (!m) { view.innerHTML = '<div class="empty">Esse mix não está mais disponível. Ouça mais músicas e volte ao Início.</div>'; return; }
   const lk = nextListKey();
   const list = trackList(m.tracks, { context: m.title });
@@ -3096,7 +3131,7 @@ document.addEventListener('click', async (e) => {
   if ((x = e.target.closest('[data-save-key]'))) { e.preventDefault(); e.stopPropagation(); toggleSaved(registry.get(x.dataset.saveKey)); return; }
   if ((x = e.target.closest('[data-mix-play]'))) {
     e.preventDefault(); e.stopPropagation();
-    const m = mixes.find((y) => y.id === x.dataset.mixPlay);
+    const m = findMix(x.dataset.mixPlay);
     if (m) player.playList(m.tracks, 0, { context: m.title });
     return;
   }
@@ -3122,19 +3157,26 @@ BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: M
 CONTAS = initContas({ api, $, esc, ICON, toast, view, routes, cardHTML, renderLibList, onAccount: () => { renderAccount(); loadYtLib(); route(); } });
 PLS = initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists, mixOrder });
 initNovidades({ routes, view, esc, store, lyricDemo: PERS.lyricDemo, $ });
+const EXTRAS = initExtras({
+  api, $, esc, ICON, toast, routes, view, player, audio, fmtTime, fmtDur, artistNames, bigThumb, getPlaylists: allPlaylists, SET_CATS,
+  act: { fav: () => (player.current ? toggleFavorite(player.current) : toast('Toque uma música primeiro')), full: openFull, pip: openPip, sleep: setSleep, luck: () => PERS.luck(), undo: () => { if (undoUI()) { if (ui.accent === 'Cor da capa') applyArtworkColors(player.current); if (location.hash.startsWith('#/personalizar')) route(); } else toast('Nada para desfazer'); } },
+  PERS_TABS: TABS,
+});
+window.__extras = EXTRAS;
 // arrastar a borda da barra lateral muda a largura dela
 {
   const g = document.createElement('div');
   g.className = 'side-grip';
+  const grip = (e) => Math.round((ui.sidePos === 'direita' ? innerWidth - e.clientX : e.clientX) / (ui.textSize / 100));
   g.title = 'Arraste para mudar a largura. Clique duas vezes para voltar ao normal.';
   document.querySelector('.side').append(g);
   g.onpointerdown = (e) => { g.setPointerCapture(e.pointerId); g.classList.add('on'); };
   g.onpointermove = (e) => {
     if (!g.classList.contains('on')) return;
-    const w = Math.round(e.clientX / (ui.textSize / 100));
+    const w = grip(e);
     document.documentElement.style.setProperty('--side-full', Math.max(200, Math.min(460, w)) + 'px');
   };
-  g.onpointerup = (e) => { if (!g.classList.contains('on')) return; g.classList.remove('on'); setUI({ sideWidth: Math.max(200, Math.min(460, Math.round(e.clientX / (ui.textSize / 100)))) }); };
+  g.onpointerup = (e) => { if (!g.classList.contains('on')) return; g.classList.remove('on'); setUI({ sideWidth: Math.max(200, Math.min(460, grip(e))) }); };
   g.ondblclick = () => setUI({ sideWidth: DEFAULTS.sideWidth });
 }
 // ---------- início ----------
