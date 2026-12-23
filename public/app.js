@@ -1523,9 +1523,12 @@ audio.addEventListener('error', async () => {
   const t = player.current;
   if (!t || !audio.src || !wantPlay) return;
   wantPlay = false;
-  let why = '';
-  try { await api('/source/' + t.id); } catch (e) { why = e.message; }
+  let why = '', part = false;
+  const heard = audio.currentTime;
+  try { part = (await api('/source/' + t.id)).parcial; } catch (e) { why = e.message; }
   if (player.current?.id !== t.id) return;
+  // o YouTube só mandou o começo, e ele já tocou todo
+  if (part && heard > 5) { toast(`O YouTube só liberou o começo de “${t.title}”.`); return player.next(false); }
   const refused = /bot|sign in|login|403|bloquead|não liberou/i.test(why);
   // o YouTube recusou: insistir na fila inteira só pioraria. Vai direto para a próxima que está no PC
   if (refused || !navigator.onLine) {

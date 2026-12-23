@@ -4,7 +4,6 @@ use rustypipe::model::richtext::ToPlaintext;
 use rustypipe::model::{AlbumItem, ArtistId, ArtistItem, MusicItem, MusicPlaylistItem, Thumbnail, TrackItem};
 use rustypipe::param::{Country, Language};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{collections::HashMap, future::Future, path::Path, sync::Mutex, time::{Duration, Instant}};
 use tokio::sync::OnceCell;
 
@@ -329,6 +328,8 @@ pub async fn resolve_link(root: &Path, raw: &str) -> Result<Value, String> {
 pub struct Source {
     pub url: String, pub mime: String, pub codec: String, pub bitrate: u32, pub itag: u32, pub size: u64,
     pub loudness_db: Option<f32>, pub channels: u8, pub rate: u32, pub ua: String, pub expires: Instant,
+    /// Só o começo toca: o YouTube corta daqui em diante.
+    pub ate: Option<u64>,
 }
 static SRC: Mutex<Option<HashMap<String, Source>>> = Mutex::new(None);
 
@@ -382,7 +383,7 @@ async fn from_client(id: &str, client: &str, test: bool, hq: bool) -> Result<Sou
         codec: if mime.contains("opus") { "Opus".into() } else if mime.contains("mp4a") { "AAC".into() } else { mime.clone() },
         url, mime, itag, size, bitrate: (f["bitrate"].as_u64().unwrap_or(0) / 1000) as u32, rate: f["sampleRate"].as_u64().unwrap_or(0) as u32,
         loudness_db: f["loudnessDb"].as_f64().map(|x| x as f32), channels: f["channels"].as_u64().unwrap_or(2) as u8,
-        ua: UA.into(), expires: Instant::now() + Duration::from_secs(left),
+        ua: UA.into(), expires: Instant::now() + Duration::from_secs(left), ate: None,
     })
 }
 fn ready(id: &str) -> Option<Source> {
@@ -423,20 +424,18 @@ pub fn recusando(id: &str) -> bool {
 }
 pub async fn audio_source(root: &Path, id: &str) -> Result<Source, String> {
     if let Some(s) = ready(id) { return Ok(s); }
-    if recusando(id) { return Err(AVISO.into()); }
     let lock = BUSY.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_default().clone();
     let r = {
         let _g = lock.lock().await;
-        match ready(id) { Some(s) => Ok(s), None if recusando(id) => Err(AVISO.into()), None => find_audio(root, id).await }
+        match ready(id) { Some(s) => Ok(s), None => find_audio(root, id).await }
     };
     if let Some(m) = BUSY.lock().unwrap().as_mut() { m.remove(id); }
     let s = r?;
     SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), s.clone());
     Ok(s)
 }
-const CAMINHOS: [&str; 6] = ["VISIONOS", "ANDROID_VR", "TV_SIMPLY", "IOS", "YTMUSIC", "TV"];
-/// Último caminho que deu som.
-static BOM: AtomicUsize = AtomicUsize::new(0);
+/// Quando o YouTube corta, é este tanto que ele deixa passar (perto de um minuto).
+const COMECO: u64 = 1_000_000;
 /// "Tentar de novo" apertado pela pessoa: um pedido só, e no máximo um por minuto.
 pub async fn tentar(id: &str) -> Result<(), String> {
     static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
@@ -464,22 +463,36 @@ async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
             if g.map_or(true, |t| t < Instant::now()) { *g = Some(Instant::now() + Duration::from_secs(600)); }
         } }
     }
-    // sem conta: começa pelo caminho que funcionou por último. Só o VISIONOS dispensa teste, porque entrega a música inteira.
-    // Por fim, a própria conta, para músicas que pedem login.
-    let bom = BOM.load(Ordering::Relaxed);
-    let mut robo = 0;
-    for i in std::iter::once(bom).chain((0..CAMINHOS.len()).filter(|i| *i != bom)) {
-        let c = CAMINHOS[i];
-        match from_client(id, c, bad || i > 0, false).await {
-            Ok(s) => { if i < 4 { BOM.store(i, Ordering::Relaxed); } return Ok(s); }
-            Err(m) => {
-                eprintln!("som {c}: {m}");
-                if e_recusa(&m) { robo += 1; }
-                // dois avisos de robô: o YouTube está recusando este PC, insistir só piora
-                if robo >= 2 { recusou(); return Err(AVISO.into()); }
-                why.get_or_insert(m);
+    // Igual às versões 4.0 a 5.0: sem conta, VISIONOS primeiro (entrega a música inteira) e o IOS por último.
+    if !recusando(id) {
+        let mut robo = 0;
+        for c in ["VISIONOS", "ANDROID_VR", "TV_SIMPLY"] {
+            match from_client(id, c, bad || c != "VISIONOS", false).await {
+                Ok(s) => return Ok(s),
+                Err(m) => {
+                    eprintln!("som {c}: {m}");
+                    if e_recusa(&m) { robo += 1; }
+                    why.get_or_insert(m);
+                }
             }
+            // dois avisos de robô: nas próximas músicas vai direto ao IOS, e tenta estes de novo mais tarde
+            if robo >= 2 { recusou(); break; }
         }
+    }
+    match from_client(id, "IOS", false, false).await {
+        Ok(mut s) => {
+            if s.size > COMECO && !opens(&s.url, s.size).await {
+                s.ate = Some(COMECO);
+                s.expires = s.expires.min(Instant::now() + Duration::from_secs(1200)); // logo procura a inteira de novo
+            }
+            return Ok(s);
+        }
+        Err(m) => { eprintln!("som IOS: {m}"); why.get_or_insert(m); }
+    }
+    if RECUSA.lock().unwrap().is_some() { return Err(AVISO.into()); }
+    // músicas que pedem login
+    for c in ["YTMUSIC", "TV"] {
+        match from_client(id, c, true, false).await { Ok(s) => return Ok(s), Err(m) => eprintln!("som {c}: {m}") }
     }
     let rp = init(root).await?;
     let p = rp.query().player_from_clients(id, &[ClientType::Desktop, ClientType::DesktopMusic, ClientType::Mobile, ClientType::Tv, ClientType::Ios]).await.map_err(|x| why.unwrap_or_else(|| e(x)))?;
@@ -487,7 +500,7 @@ async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
     Ok(Source {
         rate: 0, url: a.url.clone(), mime: a.mime.clone(), codec: format!("{:?}", a.codec), bitrate: a.average_bitrate.max(a.bitrate) / 1000,
         itag: a.itag, size: a.size, loudness_db: a.loudness_db, channels: a.channels.unwrap_or(2), ua: rp.query().user_agent(p.client_type).to_string(),
-        expires: Instant::now() + Duration::from_secs(p.expires_in_seconds.max(120) as u64),
+        expires: Instant::now() + Duration::from_secs(p.expires_in_seconds.max(120) as u64), ate: None,
     })
 }
 

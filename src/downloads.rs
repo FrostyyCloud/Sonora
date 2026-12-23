@@ -174,6 +174,7 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
     'attempt: for attempt in 0..2 {
         if src.is_some() { break; }
         let s_ = crate::yt::audio_source(&st.root, id).await?;
+        if s_.ate.is_some() { return Err("O YouTube só liberou o começo desta música. Tente mais tarde.".into()); }
         let total = s_.size;
         let mut out = tokio::fs::File::create(&raw).await.map_err(|e| e.to_string())?;
         let mut pos: u64 = 0;

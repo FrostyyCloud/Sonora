@@ -574,7 +574,7 @@ async fn yt_source(St(st): S, P(id): P<String>) -> R {
     let s = crate::yt::audio_source(&st.root, &id).await.map_err(ApiErr)?;
     ok(json!({
         "local": false, "codec": s.codec, "bitrate": s.bitrate, "itag": s.itag, "loudnessDb": s.loudness_db,
-        "sampleRate": s.rate, "mime": s.mime, "client": "rust", "channels": s.channels, "size": s.size,
+        "sampleRate": s.rate, "mime": s.mime, "client": "rust", "channels": s.channels, "size": s.size, "parcial": s.ate.is_some(),
     }))
 }
 async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response {
@@ -595,6 +595,12 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
         let start: u64 = a.parse().unwrap_or(0);
         let mut end: u64 = b.parse().unwrap_or(start + 4 * 1024 * 1024 - 1);
         if src.size > 0 { end = end.min(src.size - 1).min(start + 4 * 1024 * 1024 - 1); }
+        // daqui em diante o YouTube corta: para o player, o arquivo termina ali, e ele toca tudo o que chegou
+        let fim = src.ate.unwrap_or(src.size);
+        if fim > 0 {
+            if start >= fim { return (StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{fim}"))]).into_response(); }
+            end = end.min(fim - 1);
+        }
         let client = crate::net::http();
         let up = match client.get(&src.url).header("User-Agent", &src.ua).header("Range", format!("bytes={start}-{end}")).send().await {
             Ok(u) => u,
@@ -605,7 +611,7 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
         if matches!(up.status().as_u16(), 403 | 410) && attempt == 0 { crate::yt::forget(&id); continue; }
         if !up.status().is_success() { return StatusCode::BAD_GATEWAY.into_response(); }
         let len = up.content_length().unwrap_or(0);
-        let total = if src.size > 0 { src.size.to_string() } else { "*".into() };
+        let total = if fim > 0 { fim.to_string() } else { "*".into() };
         let mime = src.mime.split(';').next().unwrap_or("audio/mp4").to_string();
         return Response::builder()
             .status(StatusCode::PARTIAL_CONTENT)

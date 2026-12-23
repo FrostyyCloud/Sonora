@@ -1,4 +1,9 @@
-﻿Versão 5.7
+﻿Versão 5.7.1
+- Conserto: o som voltou à ordem das versões 4 e 5.0
+- Quando o YouTube recusa, a música toca o começo (perto de 1 minuto) em vez de não tocar
+- Quando o YouTube liberar, as músicas voltam a tocar inteiras sozinhas
+
+Versão 5.7
 - O player do YouTube saiu, junto com os anúncios: agora é só som direto
 - Música que toca inteira fica guardada no PC e toca sem internet
 - Se o YouTube recusar uma música, o Sonora passa para a próxima que está no PC
