@@ -910,8 +910,7 @@ body.shell .wz-card, body.shell .ctx, body.shell .acc-menu { -webkit-app-region:
 .theme-card span:not(.th-pv) { color: var(--muted); font-size: 12px; }
 
 /* fundo que pulsa */
-.bg-layer > .bg-pulse { opacity: 0; transition: none; background: radial-gradient(70% 60% at 50% 105%, var(--accent), transparent 70%), radial-gradient(40% 40% at 50% 50%, var(--accent-soft), transparent 70%); mix-blend-mode: screen; will-change: opacity; }
-.bg-layer { transform-origin: 50% 60%; }
+.bg-pulse { position: fixed; z-index: 9; left: 0; right: 0; bottom: var(--player-h); height: 46vh; opacity: 0; pointer-events: none; background: radial-gradient(70% 100% at 50% 104%, var(--accent), transparent 72%); will-change: opacity; }
 
 /* contas no PC */
 .acc-list { display: flex; flex-direction: column; gap: 8px; }

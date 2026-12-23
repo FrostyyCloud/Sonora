@@ -710,6 +710,7 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/my-playlists/{id}/tracks/{tid}", delete(pl_remove))
         .route("/api/my-playlists/{id}/move", post(pl_move))
         .route("/api/history", post(hist_post).delete(hist_clear))
+        .route("/api/aleatorio", post(crate::aleatorio::post))
         .route("/api/history/recent", get(hist_recent))
         .route("/api/favorites", get(extra::fav_list).post(extra::fav_toggle))
         .route("/api/saved", get(extra::saved_list).post(extra::saved_toggle))

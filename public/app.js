@@ -783,7 +783,7 @@ function renderDownloadsInto(d) {
       <div>${a.status === 'erro' ? `<span style="color:#ff8a9e;font-size:13px">Erro: ${esc(a.error)}</span>` : `<div class="bar"><div style="width:${Math.round(a.progress * 100)}%"></div></div><div class="q-sub" style="margin-top:4px">${esc(a.status)}</div>`}</div>
       <span class="dl-btns">${a.status === 'erro' ? `<button class="icon-btn" data-dl-retry="${esc(a.id)}" title="Tentar de novo">${ICON.retry}</button>` : ''}<button class="icon-btn" data-dl-cancel="${esc(a.id)}" title="${a.status === 'erro' ? 'Remover' : 'Cancelar'}">${ICON.x}</button></span></div>`).join('');
   }
-  html += d.done.length ? `<h2>No seu PC (${d.done.length})</h2>` + d.done.map((x) => `<div class="dl-item" data-local="${esc(x.id)}"><img src="${esc(x.thumb || '')}" alt="">
+  html += d.done.length ? `<h2>No seu PC (${d.done.length})</h2>` + d.done.map((x) => `<div class="dl-item" data-local="${esc(x.id)}"><img loading="lazy" decoding="async" src="${esc(x.thumb || '')}" alt="">
       <div style="min-width:0"><div class="q-title">${esc(x.title)}</div><div class="q-sub">${esc(x.artist)}${x.album?.name ? ' · ' + esc(x.album.name) : ''}</div></div>
       <div><span class="tag">${esc(x.codec)}${x.format === 'opus' || x.format === 'm4a' ? ' ' + x.bitrate + ' kbps' : ''}</span> <span class="tag">.${esc(x.format)}</span></div>
       <button class="icon-btn" data-rmdl="${esc(x.id)}" title="Apagar do PC">${ICON.x}</button></div>`).join('')
@@ -861,7 +861,7 @@ async function renderSettings(_, params) {
       ${sw('normalize', 'Normalizar volume', 'Músicas muito altas ficam no mesmo nível das outras', cfg.normalize)}
       ${sw('autoplay', 'Reprodução automática', 'Quando a fila acabar, continua com músicas parecidas', ui.autoplay)}
       ${IN_SHELL ? sw('notifyTrack', 'Avisar quando a música muda', 'Mostra uma notificação do Windows (só quando o Sonora não está em foco)', ui.notifyTrack) : ''}
-      ${IN_SHELL ? sw('gameMode', 'Modo jogo', 'Quando o Sonora não está em foco (por exemplo atrás de um jogo), ele para de desenhar a tela e usa prioridade baixa, para não roubar FPS. A música continua tocando. Vale após reiniciar o app.', cfg.gameMode !== false) + sw('closeToTray', 'Fechar a janela continua tocando', 'O Sonora vai para a bandeja do sistema (perto do relógio) em vez de sair', cfg.closeToTray) : ''}</div>
+      ${IN_SHELL ? sw('gameMode', 'Modo jogo', 'Quando o Sonora não está em foco (por exemplo atrás de um jogo), ele quase para de desenhar a tela, para não roubar FPS. A música continua tocando.', cfg.gameMode !== false) + sw('closeToTray', 'Fechar a janela continua tocando', 'O Sonora vai para a bandeja do sistema (perto do relógio) em vez de sair', cfg.closeToTray) : ''}</div>
     <div class="setting"><h3>Som</h3><p>Equalizador, velocidade, crossfade, pular silêncio e timer para dormir ficam nos botões do player.</p>
       <div class="inline"><button class="btn" id="open-fx">${ICON.sliders} Abrir equalizador e efeitos</button></div></div>
     <div class="setting"><h3>Qualidade do áudio</h3><p>O Sonora sempre pega o melhor arquivo que existe: Opus de até 160 kbps, ou 256 kbps se sua conta tem YouTube Premium e entrou pela janela de login. Músicas do Spotify tocam nessa mesma qualidade. Com o equalizador desligado, o som passa sem nenhum filtro.</p><a class="btn" href="#/settings?c=conta">Conectar conta</a></div>`;
@@ -1339,23 +1339,27 @@ const player = {
   volume: store.get('volume', 0.8),
   context: '',
   loadingRadio: false,
+  shuffle: store.get('shuffle', false), // modo aleatório: fica ligado até a pessoa desligar
+  base: null, // a lista na ordem original, para quando o aleatório desliga
   get current() { return this.queue[this.index] || null; },
 
-  playList(tracks, start = 0, { shuffle = false, radio = false, context = '', closed = false } = {}) {
+  playList(tracks, start = 0, { shuffle, radio = false, context = '', closed = false } = {}) {
     // sem internet só entram as que estão no PC
     if (!navigator.onLine) {
-      const from = tracks.slice(start).concat(tracks.slice(0, start)).find((t) => onPc(t.id));
+      const from = tracks.slice(start || 0).concat(tracks.slice(0, start || 0)).find((t) => onPc(t.id));
       if (!from) return toast('Sem internet, e nenhuma destas músicas está no PC');
       tracks = tracks.filter((t) => onPc(t.id));
-      start = tracks.indexOf(from);
+      if (start != null) start = tracks.indexOf(from);
     }
     let q = tracks.slice();
-    if (shuffle) {
-      const first = q.splice(start, 1)[0];
-      for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
-      q.unshift(first);
-      start = 0;
-    }
+    if (shuffle !== undefined) this.setShuffle(shuffle);
+    const mix = this.shuffle && !radio && q.length > 2;
+    this.base = mix ? q.slice() : null;
+    if (mix && start == null) return mixOrder(q).then((all) => this.begin(all, 0, { radio, context, closed }));
+    this.begin(q, start || 0, { radio, context, closed });
+    if (mix) this.mixAround();
+  },
+  begin(q, start, { radio, context, closed }) {
     this.queue = q;
     this.index = start;
     this.radioSeed = radio ? q[start]?.id : null;
@@ -1451,7 +1455,15 @@ const player = {
     if (!this.queue.length) return;
     if (auto && this.repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
     if (this.index < this.queue.length - 1) this.index++;
-    else if (this.repeat === 'all') this.index = 0;
+    else if (this.repeat === 'all') {
+      // deu a volta no aleatório: mistura de novo, com a que acabou de tocar por último
+      if (this.shuffle && this.queue.length > 2) {
+        const q = this.queue, n = q.length, cur = this.current;
+        mixOrder(q.slice(0, -1), cur).then((all) => { if (this.queue !== q || q.length !== n || this.current !== cur) return; q.splice(0, n, ...all, cur); this.index = 0; this.load(true); });
+        return;
+      }
+      this.index = 0;
+    }
     else { if (this.radioSeed) this.extendRadio().then(() => { if (this.index < this.queue.length - 1) { this.index++; this.load(true); } }); return; }
     // sem internet, pula as que não estão no PC
     if (!navigator.onLine) {
@@ -1473,26 +1485,75 @@ const player = {
     renderQueues();
     this.save();
   },
-  shuffleRest() {
-    if (this.queue.length - this.index < 3) return toast('Poucas músicas na fila');
-    const rest = this.queue.splice(this.index + 1);
-    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
-    this.queue.push(...rest);
-    renderQueues();
-    toast('Fila embaralhada');
+  setShuffle(on) {
+    this.shuffle = on;
+    store.set('shuffle', on);
+    updateShuffleBtn();
   },
+  /** Mistura a lista inteira em volta da música de agora: as que vinham antes dela também entram. */
+  async mixAround() {
+    const q = this.queue, n = q.length, cur = this.current;
+    const rest = await mixOrder(q.filter((_, k) => k !== this.index), cur);
+    if (this.queue !== q || q.length !== n || !this.shuffle) return; // a fila mudou enquanto misturava
+    const at = rest.indexOf(this.current); // trocou de música no meio: a de agora continua na frente
+    if (this.current !== cur && at >= 0) { rest.splice(at, 1); rest.push(cur); }
+    q.splice(0, n, this.current, ...rest);
+    this.index = 0;
+    renderQueues();
+    this.save();
+  },
+  async toggleShuffle() {
+    this.setShuffle(!this.shuffle);
+    if (this.shuffle) {
+      toast('Aleatório ligado: a lista inteira entra');
+      if (this.queue.length > 2) { this.base = this.queue.slice(); await this.mixAround(); }
+      return;
+    }
+    toast('Aleatório desligado: volta à ordem da lista');
+    if (!this.base || !this.current) return;
+    // ordem original, sem as que saíram da fila e com as que entraram depois no fim
+    const cur = this.current, left = new Set(this.queue), was = new Set(this.base);
+    this.queue.splice(0, this.queue.length, ...this.base.filter((t) => left.has(t)), ...this.queue.filter((t) => !was.has(t)));
+    this.index = this.queue.indexOf(cur);
+    this.base = null;
+    renderQueues();
+    this.save();
+  },
+  /** Só o ponto da música: é o que roda de 5 em 5 segundos. */
+  savePos() { store.set('playerPos', { id: this.current?.id, time: audio.currentTime || 0 }); },
   save() {
-    store.set('player', { queue: this.queue.slice(0, 300), index: this.index, time: audio.currentTime || 0, radioSeed: this.radioSeed, repeat: this.repeat, context: this.context, closed: !!this.closed });
+    this.savePos();
+    const from = Math.max(0, this.index - 100);
+    store.set('player', { queue: this.queue.slice(from, from + 700), base: this.shuffle && this.base ? this.base.slice(0, 700).map((t) => t.id) : null, index: this.index - from, radioSeed: this.radioSeed, repeat: this.repeat, context: this.context, closed: !!this.closed });
   },
   restore() {
     const s = store.get('player', null);
     if (!s?.queue?.length) return;
     Object.assign(this, { queue: s.queue, index: s.index, radioSeed: s.radioSeed, repeat: s.repeat || 'off', context: s.context || '', closed: !!s.closed });
+    if (s.base) { const byId = new Map(this.queue.map((t) => [t.id, t])); this.base = s.base.map((id) => byId.get(id)).filter(Boolean); }
     updateRepeatBtn();
-    this.load(false, s.time || 0);
+    const pos = store.get('playerPos', null);
+    this.load(false, (pos && pos.id === this.current?.id ? pos.time : s.time) || 0);
   },
 };
 
+/** Ordem aleatória feita pelo Rust (aleatorio.rs). Se ele não responder, sorteia aqui mesmo. */
+async function mixOrder(list, after) {
+  const who = (t) => t?.artists?.[0]?.name || (typeof t?.artist === 'string' ? t.artist : '') || '';
+  try {
+    const { order } = await api('/aleatorio', { method: 'POST', body: { tracks: list.map((t) => ({ id: t.id || '', artist: who(t) })), after: who(after) } });
+    if (order.length === list.length) return order.map((i) => list[i]);
+  } catch {}
+  return list.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+}
+function updateShuffleBtn() {
+  for (const id of ['#shuffle', '#fp-shuffle']) {
+    $(id).classList.toggle('on', player.shuffle);
+    $(id).setAttribute('aria-pressed', player.shuffle);
+    $(id).title = player.shuffle ? 'Aleatório ligado (S)' : 'Aleatório desligado (S)';
+  }
+}
+updateShuffleBtn();
 function updateRepeatBtn() {
   for (const id of ['#repeat', '#fp-repeat']) {
     $(id).classList.toggle('on', player.repeat !== 'off');
@@ -1580,12 +1641,12 @@ audio.addEventListener('timeupdate', () => {
     try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch {}
   }
 });
-setInterval(() => { if (!audio.paused) player.save(); }, 5000);
+setInterval(() => { if (!audio.paused) player.savePos(); }, 5000);
 
 $('#play').onclick = $('#fp-play').onclick = () => player.toggle();
 $('#next').onclick = $('#fp-next').onclick = () => player.next();
 $('#prev').onclick = $('#fp-prev').onclick = () => player.prev();
-$('#shuffle').onclick = $('#fp-shuffle').onclick = () => player.shuffleRest();
+$('#shuffle').onclick = $('#fp-shuffle').onclick = () => player.toggleShuffle();
 $('#repeat').onclick = $('#fp-repeat').onclick = () => { player.repeat = { off: 'all', all: 'one', one: 'off' }[player.repeat]; updateRepeatBtn(); player.save(); };
 let lastVol = player.volume;
 $('#mute').onclick = () => {
@@ -1841,7 +1902,8 @@ function lyricLoopTick() {
   lyricRaf = 0;
   if ($('#fp').hidden || audio.paused || fpTab !== 'lyrics') return;
   syncLyrics();
-  lyricRaf = requestAnimationFrame(lyricLoopTick);
+  // atrás de um jogo a letra anda devagar, para deixar a placa livre
+  lyricRaf = document.body.classList.contains('idle') ? setTimeout(lyricLoopTick, 150) : requestAnimationFrame(lyricLoopTick);
 }
 function startLyricLoop() { if (!lyricRaf) lyricRaf = requestAnimationFrame(lyricLoopTick); }
 audio.addEventListener('play', startLyricLoop);
@@ -2021,7 +2083,7 @@ function drawViz(now) {
     g.fillRect(x, base + 2, bw, Math.min(h * 0.28, H * 0.04));
     g.globalAlpha = 1;
   }
-  vizRaf = requestAnimationFrame(drawViz);
+  vizRaf = document.body.classList.contains('idle') ? setTimeout(() => drawViz(performance.now()), 500) : requestAnimationFrame(drawViz);
 }
 
 // tela cheia da janela (F11 ou botão): o WebView2 aumenta a janela inteira
@@ -2138,8 +2200,8 @@ document.addEventListener('click', async (e) => {
     else player.playList([l.tracks[i]], 0, { radio: true, context: l.context });
     return;
   }
-  if ((x = el('[data-playall]'))) { const l = lists.get(x.dataset.playall); if (l?.tracks.length) player.playList(l.tracks, 0, { context: l.context, closed: true }); return; }
-  if ((x = el('[data-shuffleall]'))) { const l = lists.get(x.dataset.shuffleall); if (l?.tracks.length) player.playList(l.tracks, Math.floor(Math.random() * l.tracks.length), { shuffle: true, context: l.context, closed: true }); return; }
+  if ((x = el('[data-playall]'))) { const l = lists.get(x.dataset.playall); if (l?.tracks.length) player.playList(l.tracks, 0, { shuffle: false, context: l.context, closed: true }); return; }
+  if ((x = el('[data-shuffleall]'))) { const l = lists.get(x.dataset.shuffleall); if (l?.tracks.length) player.playList(l.tracks, null, { shuffle: true, context: l.context, closed: true }); return; }
   if ((x = el('[data-dlall]'))) { const l = lists.get(x.dataset.dlall); if (l?.tracks.length) download(l.tracks); return; }
   if ((x = el('[data-qrm]'))) { e.stopPropagation(); player.remove(Number(x.dataset.qrm)); return; }
   if ((x = el('[data-qi]'))) { player.jump(Number(x.dataset.qi)); return; }
@@ -2664,7 +2726,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight' && player.current) audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 10);
   else if (e.key === 'ArrowLeft' && player.current) audio.currentTime = Math.max(0, audio.currentTime - 10);
   else if (k === 'm') $('#mute').click();
-  else if (k === 's') player.shuffleRest();
+  else if (k === 's') player.toggleShuffle();
   else if (k === 'r') $('#repeat').click();
   else if (k === 'f' && player.current) toggleFavorite(player.current);
   else if (k === 'q') $('#btn-queue').click();
@@ -3058,7 +3120,7 @@ initComunidade({ api, view, $, esc, ICON, toast, store, routes, player, loading,
 const PERS = initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, presets: MOD.presets, player, applyArtworkColors });
 BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: MOD.presets, renderLibList, getPlaylists: allPlaylists, state: () => ({ downloaded, active: activeDownloads }), startDlPolling, refreshDownloads });
 CONTAS = initContas({ api, $, esc, ICON, toast, view, routes, cardHTML, renderLibList, onAccount: () => { renderAccount(); loadYtLib(); route(); } });
-PLS = initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists });
+PLS = initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists, mixOrder });
 initNovidades({ routes, view, esc, store, lyricDemo: PERS.lyricDemo, $ });
 // arrastar a borda da barra lateral muda a largura dela
 {

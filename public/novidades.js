@@ -1,8 +1,10 @@
 // Sonora — aba Novidades: o que mudou em cada versão, com botão para experimentar.
 import { LYRIC_STYLES } from './lyric-styles.js';
 
-const VERSION = '5.7';
+const VERSION = '5.8';
 const NEW = [
+  ['Aleatório da lista inteira', 'Ligue o aleatório e todas as músicas da playlist entram, também as que vêm antes da que você escolheu. O que tocou há pouco vai mais para o fim, e o mesmo cantor não toca duas vezes seguidas quando dá para evitar. Desligue e a ordem da playlist volta.', '', ''],
+  ['Muito mais leve', 'Com imagem de fundo e fundo que pulsa, a tela travava. Agora o vidro sai pronto do Rust. Atrás de um jogo, o Sonora quase não desenha.', '', ''],
   ['Só som direto', 'O player do YouTube saiu do Sonora, e os anúncios dele foram junto. Se o YouTube cortar uma música, toca o começo e o Sonora passa para a próxima.', '', ''],
   ['Músicas guardadas', 'A música que toca inteira fica guardada no PC e toca de novo na hora, mesmo sem internet. Um ponto colorido na lista mostra quais são. Você escolhe o espaço máximo.', 'Ver o espaço usado', '#/settings?c=downloads'],
   ['Letra mais forte', 'O estilo Padrão voltou e é o de fábrica, junto de Maré e Palavra viva. A fonte agora é bem mais robusta, e dá para trocar entre cinco.', 'Escolher a letra', '#/personalizar?t=letra'],

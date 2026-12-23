@@ -183,6 +183,8 @@ export function applyUI() {
   r.setProperty('--bg-grad', (GRADIENTS[v.bgGradient] || GRADIENTS.aurora)[1]);
   // Só pede a imagem ao servidor quando ela é o fundo escolhido (evita erro 404 à toa).
   r.setProperty('--bg-img', v.bg === 'image' ? `url("${v.bgBlur < 8 ? '/api/background?v=' + v.bgVersion : `/api/blur?w=640&s=1&b=${(v.bgBlur * .06).toFixed(1)}&u=${encodeURIComponent('/api/background?v=' + v.bgVersion)}`}")` : 'none');
+  // O vidro dos painéis é uma cópia mais borrada do fundo, pronta do Rust. Borrar ao vivo derrubava os quadros.
+  r.setProperty('--bg-soft', v.bg === 'image' ? `url("/api/blur?w=160&s=1.05&b=${(Math.hypot(v.bgBlur * .18, 4 + v.glass * .52) / 12).toFixed(1)}&u=${encodeURIComponent('/api/background?v=' + v.bgVersion)}")` : 'none');
   r.setProperty('--card-w', `${v.cardSize}px`);
   r.setProperty('--lyrics-scale', String(v.lyricsSize / 100));
   r.setProperty('--fp-blur', `${v.fpBlur}px`);

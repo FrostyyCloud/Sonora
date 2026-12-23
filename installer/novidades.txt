@@ -1,4 +1,11 @@
-﻿Versão 5.7.1
+﻿Versão 5.8
+- Aleatório: a playlist inteira entra, também as músicas que vêm antes da escolhida
+- Aleatório: o que tocou há pouco vai para o fim, e o cantor não repete em seguida quando dá
+- O botão de aleatório liga e desliga, e desligado volta a ordem da playlist
+- Muito mais leve com imagem de fundo e fundo que pulsa
+- Atrás de um jogo, o Sonora quase para de desenhar a tela
+
+Versão 5.7.1
 - Conserto: o som voltou à ordem das versões 4 e 5.0
 - Quando o YouTube recusa, a música toca o começo (perto de 1 minuto) em vez de não tocar
 - Quando o YouTube liberar, as músicas voltam a tocar inteiras sozinhas

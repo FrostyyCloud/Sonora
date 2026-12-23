@@ -423,29 +423,31 @@ export function initModules(c) {
   // =====================================================================
   // Fundo que pulsa
   // =====================================================================
-  const layer = document.querySelector('.bg-layer');
-  let glow = null, pulseRaf = 0, pulseBuf = null, env = 0, avg = 0;
-  function pulseFrame() {
-    pulseRaf = 0;
+  // Um brilho só, por cima dos painéis: mexer no fundo obrigava a placa a borrar a tela inteira a cada quadro.
+  let glow = null, pulseT = 0, pulseBuf = null, env = 0, avg = 0, shownK = 0;
+  const showPulse = (k) => { if (Math.abs(k - shownK) < 0.012 && k) return; shownK = k; if (glow) glow.style.opacity = k.toFixed(3); };
+  function pulseTick() {
+    pulseT = 0;
     if (!ui.pulse || ui.reduceMotion || document.hidden || audio.paused) { resetPulse(); return; }
+    // atrás de um jogo, com a tela cheia aberta ou com o PC ocupado: não desenha
+    const cl = document.body.classList;
+    if (cl.contains('idle') || cl.contains('leve') || !document.querySelector('#fp').hidden) { resetPulse(); pulseT = setTimeout(pulseTick, 500); return; }
     const an = getAnalyser();
     if (an) {
       pulseBuf ||= new Uint8Array(an.frequencyBinCount);
       an.getByteFrequencyData(pulseBuf);
       let s = 0; for (let i = 1; i < 7; i++) s += pulseBuf[i]; // graves (≈ 40–300 Hz)
       const e = s / 6 / 255;
-      avg += (e - avg) * 0.04;                    // média lenta: o "nível normal" da música
+      avg += (e - avg) * 0.08;                    // média lenta: o "nível normal" da música
       const kick = Math.max(0, e - avg);          // só o que passa do normal vira batida
-      env = Math.max(kick * 3.2, env * 0.88);     // sobe rápido, desce devagar
-      const k = Math.min(1, env) * ((ui.pulseAmt ?? 50) / 100);
-      if (!glow) { glow = document.createElement('div'); glow.className = 'bg-pulse'; layer?.appendChild(glow); }
-      glow.style.opacity = (k * 0.85).toFixed(3);
-      if (layer) layer.style.transform = `scale(${(1 + k * 0.045).toFixed(4)})`;
+      env = Math.max(kick * 3.2, env * 0.78);     // sobe rápido, desce devagar
+      if (!glow) { glow = document.createElement('div'); glow.className = 'bg-pulse'; document.body.appendChild(glow); }
+      showPulse(Math.min(1, env) * ((ui.pulseAmt ?? 50) / 100) * 0.6);
     }
-    pulseRaf = requestAnimationFrame(pulseFrame);
+    pulseT = setTimeout(pulseTick, 33); // 30 vezes por segundo bastam
   }
-  function resetPulse() { env = 0; if (glow) glow.style.opacity = '0'; if (layer) layer.style.transform = ''; }
-  const pulseWatch = () => { if (ui.pulse && !ui.reduceMotion && !audio.paused && !document.hidden && !pulseRaf) pulseRaf = requestAnimationFrame(pulseFrame); };
+  function resetPulse() { env = 0; if (shownK) showPulse(0); }
+  const pulseWatch = () => { if (ui.pulse && !ui.reduceMotion && !audio.paused && !document.hidden && !pulseT) pulseTick(); };
   audio.addEventListener('play', pulseWatch);
   document.addEventListener('visibilitychange', pulseWatch);
   c.onUI(() => { if (!ui.pulse) resetPulse(); pulseWatch(); });

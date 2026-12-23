@@ -7,7 +7,7 @@ const SOURCES = [
   ['youtube', 'YouTube', 'De canais do YouTube'],
 ];
 
-export function initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists }) {
+export function initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists, mixOrder }) {
   const ask = (q, src, next = '') => api(`/playlists/search?q=${encodeURIComponent(q)}&src=${src}${next ? '&next=' + next : ''}`);
   const alive = (el) => document.body.contains(el);
   const url = (q, src) => `#/search?q=${encodeURIComponent(q)}&type=playlist${src ? '&src=' + src : ''}`;
@@ -87,7 +87,11 @@ export function initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, route
   async function play(d, start = 0, shuffle = false) {
     const my = ++run;
     let list = d.tracks.slice(start);
-    if (shuffle) list = d.tracks.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    if (shuffle) player.setShuffle(true);
+    // aleatório: a playlist inteira entra, com a escolhida na frente
+    if (shuffle) list = await mixOrder(d.tracks);
+    else if (player.shuffle) list = [d.tracks[start], ...await mixOrder(d.tracks.filter((_, k) => k !== start), d.tracks[start])];
+    if (my !== run) return;
     toast('Procurando as músicas…');
     let i = 0, first = null;
     while (i < list.length && !first && my === run) first = await find(list[i++]);
@@ -119,7 +123,7 @@ export function initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, route
         <button class="btn" id="sp-save">Guardar no Sonora</button></div>
       <div class="sp-list">${d.tracks.map((t, i) => `<button class="sp-row" data-i="${i}"><span class="n">${i + 1}</span><span class="tt"><b>${esc(t.title)}</b><i>${esc(t.artist)}</i></span><span class="du">${t.durationMs ? fmtTime(t.durationMs / 1000) : ''}</span></button>`).join('')}</div></div>`;
     const go = (...a) => play(d, ...a).catch((e) => toast(e.message));
-    $('#sp-play').onclick = () => go();
+    $('#sp-play').onclick = () => { player.setShuffle(false); go(); };
     $('#sp-shuf').onclick = () => go(0, true);
     view.querySelector('.sp-list').onclick = (e) => { const b = e.target.closest('.sp-row'); if (b) go(Number(b.dataset.i)); };
     $('#sp-save').onclick = async (e) => {

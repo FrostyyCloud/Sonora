@@ -1,6 +1,6 @@
 [package]
 name = "sonora"
-version = "5.7.1"
+version = "5.8.0"
 edition = "2021"
 description = "Sonora: player de YouTube Music para PC (Rust + Tauri)"
 license = "GPL-3.0"
