@@ -52,12 +52,11 @@ export function initOficial(audio) {
     if (typeof d.currentTime === 'number') { info.time = d.currentTime; info.at = performance.now(); }
     if (d.duration > 0 && d.duration !== info.duration) { info.duration = d.duration; fire('durationchange'); }
     if (typeof d.playerState === 'number' && d.playerState !== info.state && (info.began || d.playerState !== STATE.fim)) {
-      const was = info.state;
       info.state = d.playerState;
-      if (info.state === STATE.tocando) { pending?.(); pending = null; if (was !== STATE.carregando || !info.began) fire('play'); info.began = true; fire('playing'); }
-      else if (info.state === STATE.pausado) fire('pause');
+      if (info.state === STATE.tocando) { pending?.(); pending = null; info.began = true; if (!info.on) { info.on = true; fire('play'); } fire('playing'); }
+      else if (info.state === STATE.pausado) { info.on = false; fire('pause'); }
       else if (info.state === STATE.carregando) fire('waiting');
-      else if (info.state === STATE.fim) { fire('pause'); fire('ended'); }
+      else if (info.state === STATE.fim) { info.on = false; fire('pause'); fire('ended'); }
     }
   });
 
@@ -66,7 +65,7 @@ export function initOficial(audio) {
     stop();
     clearTimeout(leaving);
     rawPause();
-    info = { state: -1, time: at, at: performance.now(), duration: 0, rate: 1, began: false };
+    info = { state: -1, time: at, at: performance.now(), duration: 0, rate: 1, began: false, on: false };
     audio.oficial = true;
     document.body.classList.add('oficial');
     const limit = setTimeout(() => { if (pending) { pending = null; stop(); close(); no(new Error('demorou')); } }, 15000);
