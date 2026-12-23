@@ -219,6 +219,16 @@ pub async fn playlist(root: &Path, id: &str) -> Result<Value, String> {
     let rp = init(root).await?;
     let id = id.strip_prefix("VL").unwrap_or(id);
     let qy = rp.query();
+    // mixes do YouTube (RD...) não têm página de playlist: vêm pela rádio
+    if id.starts_with("RD") && !id.starts_with("RDCLAK") {
+        if let Ok(r) = qy.music_radio(id).await {
+            let tracks: Vec<Value> = r.items.iter().map(track).collect();
+            if !tracks.is_empty() {
+                return Ok(json!({ "kind": "playlist", "id": id, "title": "Mix", "subtitle": "YouTube Music", "second": format!("{} músicas", tracks.len()),
+                    "description": "", "thumb": tracks[0]["thumb"], "tracks": tracks }));
+            }
+        }
+    }
     let mut p = match qy.music_playlist(id).await {
         Ok(p) => p,
         Err(er) => return video_playlist(&qy, id).await.ok_or_else(|| e(er)),
@@ -245,9 +255,32 @@ async fn video_playlist(qy: &rustypipe::client::RustyPipeQuery, id: &str) -> Opt
     }))
 }
 
+/// Canal comum, sem página no YouTube Music: mostra os vídeos dele.
+async fn channel(qy: &rustypipe::client::RustyPipeQuery, id: &str) -> Option<Value> {
+    let c = qy.channel_videos(id).await.ok()?;
+    let items: Vec<Value> = c.content.items.iter().filter(|v| !v.is_live && !v.is_upcoming && !v.is_short).map(|v| json!({
+        "kind": "song", "id": v.id, "title": v.name, "thumb": thumb(&v.thumbnail, 544), "subtitle": "", "album": null, "duration": v.duration.unwrap_or(0),
+        "artists": [{ "name": c.name, "id": id }],
+    })).collect();
+    (!items.is_empty()).then(|| json!({
+        "kind": "artist", "id": id, "title": c.name, "subtitle": c.subscriber_count.map(|n| format!("{n} inscritos")).unwrap_or_default(),
+        "description": c.description, "thumb": thumb(if c.banner.is_empty() { &c.avatar } else { &c.banner }, 1200), "sections": [section("Vídeos", items)],
+    }))
+}
+
 pub async fn artist(root: &Path, id: &str) -> Result<Value, String> {
     let rp = init(root).await?;
-    let a = rp.query().music_artist(id, true).await.map_err(e)?;
+    let q = rp.query();
+    // às vezes o YouTube responde uma página vazia: tenta outra vez antes de desistir
+    let mut got = q.music_artist(id, true).await;
+    if got.is_err() {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        got = q.music_artist(id, true).await;
+    }
+    let a = match got {
+        Ok(a) => a,
+        Err(er) => return match channel(&q, id).await { Some(v) => Ok(v), None => Err(e(er)) },
+    };
     let mut sections = vec![];
     if !a.tracks.is_empty() { sections.push(section("Músicas populares", a.tracks.iter().map(track).collect())); }
     if !a.albums.is_empty() { sections.push(section("Álbuns", a.albums.iter().map(album_item).collect())); }

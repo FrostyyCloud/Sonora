@@ -4,6 +4,9 @@ import { LYRIC_STYLES } from './lyric-styles.js';
 const VERSION = '5.6';
 const NEW = [
   ['Letra mais forte', 'O estilo Padrão voltou e é o de fábrica, junto de Maré e Palavra viva. A fonte agora é bem mais robusta, e dá para trocar entre cinco.', 'Escolher a letra', '#/personalizar?t=letra'],
+  ['Letra no tempo certo', 'O Sonora agora ouve a música no seu PC, acha onde a voz começa e acerta a letra sozinho. Acontece na primeira vez de cada música.', '', ''],
+  ['Playlists sem internet', 'As playlists da sua conta ficam guardadas no PC. Sem internet elas abrem do mesmo jeito e tocam as músicas baixadas.', 'Abrir as playlists', '#/library'],
+  ['Player do YouTube como plano B', 'Quando o YouTube não manda o som para o app, a música toca pelo player oficial dele, dentro do Sonora.', '', ''],
   ['Cor prata', 'Nova cor de destaque para botões, ícones e barras do app inteiro.', 'Escolher a cor', '#/personalizar?t=cores'],
   ['Letra por palavra', 'Quando a fonte traz o tempo de cada palavra, ela acende na hora em que é cantada. Quando não traz, a tela avisa que o tempo é estimado.', 'Ver os estilos', '#/personalizar?t=letra'],
   ['Página Personalizar', 'Temas, cores, letra, barra do player, formas, ordem do Início e o que aparece na tela. Dá para salvar seus temas e mandar para alguém.', 'Personalizar', '#/personalizar'],
@@ -17,7 +20,7 @@ const NEW = [
   ['Manter baixada', 'Ligue em uma playlist e as músicas novas dela baixam sozinhas. A tela Baixadas mostra o espaço usado e o que sumiu do PC.', 'Ver as baixadas', '#/downloads'],
   ['Tela cheia nova', 'A capa vira o cenário, a letra fica grande e os botões ficam mais fáceis de achar.', '', ''],
 ];
-const FIXES = ['Botão “Bater o tempo” para acertar a letra de uma música apertando no ritmo', 'Aviso claro quando o YouTube recusa tocar, em vez de pular a fila inteira', 'Músicas baixadas que sumiram da pasta continuam na lista, para baixar de novo'];
+const FIXES = ['Página de cantor que às vezes dava erro', 'Mixes do YouTube que não abriam', 'Barra do player que ficava quebrada quando a janela perdia o foco', 'Acerto de tempo feito em uma letra não passa mais para a letra de outra fonte', 'Botão “Bater o tempo” para acertar a letra de uma música apertando no ritmo', 'Aviso claro quando o YouTube recusa tocar, em vez de pular a fila inteira', 'Músicas baixadas que sumiram da pasta continuam na lista, para baixar de novo'];
 const OLD = [
   ['5.0', ['Sonora reescrito em Rust: abre bem mais rápido e usa menos memória', 'Entrar com o Google e ver as playlists da conta', 'Criar, ocultar e mudar playlists do YouTube Music', 'Funciona sem internet com as músicas baixadas']],
   ['4.16', ['Rádios e rádio personalizada', 'Playlists inteligentes', 'Importar arquivos do Spotify e compartilhar por código', 'Temas prontos e fundo que pulsa', 'Várias contas no mesmo PC']],

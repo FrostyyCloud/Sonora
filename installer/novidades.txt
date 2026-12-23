@@ -3,3 +3,7 @@
 - Fonte da letra bem mais robusta, com 5 opções para trocar
 - Nova cor de destaque: Prata
 - Cinza e cores apagadas agora funcionam como cor de destaque
+- Letra no tempo certo: o app ouve a música e acerta sozinho
+- Playlists da conta abrem sem internet, com as músicas baixadas
+- Se o YouTube recusar o som, a música toca pelo player oficial dele
+- Consertos: página de cantor, mixes do YouTube e barra do player travada

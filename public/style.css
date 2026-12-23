@@ -1038,8 +1038,8 @@ h1, h2, h3 { text-wrap: balance; }
 /* tela de letras / tela cheia: título mais elegante */
 .fp-title, .fp-art + * h1 { letter-spacing: -.02em; }
 
-/* economia: com o app minimizado ou escondido, pausa todas as animações */
-body.idle *, body.idle *::before, body.idle *::after { animation-play-state: paused !important; }
+/* economia: sem foco, pausa só o que gira sem parar. As de entrada e saída terminam: travadas no meio, deixavam a tela quebrada */
+body.idle :is(.np-mini img, .fp-art, .play-btn svg, .skel, .skeleton, .loading-block) { animation-play-state: paused !important; }
 body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 @media (prefers-reduced-motion: reduce) { .view .row > .card, .view .tracks > .track { animation: none; } }
 /* o fundo pulsante e as capas não precisam de pintura extra fora da tela */

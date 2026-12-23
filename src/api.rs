@@ -435,7 +435,15 @@ async fn hist_clear(St(st): S) -> R {
 
 // ---------- YouTube Music ----------
 fn yr(r: Result<Value, String>) -> R {
-    r.map(Json).map_err(ApiErr)
+    r.map(Json).map_err(|e| { let m = plain_error(&e); if m != e { eprintln!("youtube: {e}"); } ApiErr(m) })
+}
+/// Erro técnico do YouTube em palavras que dizem o que fazer.
+fn plain_error(e: &str) -> String {
+    let l = e.to_lowercase();
+    if l.contains("not found") || l.contains("no contents") || l.contains("unavailable") { "O YouTube não mostrou esta página agora. Ela pode ter saído do ar ou ser privada.".into() }
+    else if l.contains("extraction error") || l.contains("invalid data") || l.contains("deserializ") || l.contains("deobfuscation") { "O YouTube respondeu de um jeito que o app não entendeu.".into() }
+    else if l.contains("http error") || l.contains("error sending request") || l.contains("timed out") { "O YouTube não respondeu.".into() }
+    else { e.into() }
 }
 type Q = Query<HashMap<String, String>>;
 fn qs(q: &HashMap<String, String>, k: &str) -> String {
@@ -468,7 +476,8 @@ async fn yt_home(St(st): S) -> R {
         Ok(v) => ok(v),
         Err(_) => ok(json!({ "sections": [], "offline": true })),
     }
-}async fn yt_search(St(st): S, Query(q): Q) -> R {
+}
+async fn yt_search(St(st): S, Query(q): Q) -> R {
     let (text, ty) = (qs(&q, "q"), q.get("type").cloned().unwrap_or_else(|| "all".into()));
     yr(crate::yt::cached(&format!("s:{ty}:{}", text.to_lowercase()), 600, crate::yt::search(&st.root, &text, &ty)).await)
 }
@@ -477,25 +486,72 @@ async fn yt_suggest(St(st): S, Query(q): Q) -> R {
     yr(crate::yt::cached(&format!("g:{}", text.to_lowercase()), 1800, crate::yt::suggestions(&st.root, &text)).await)
 }
 async fn yt_album(St(st): S, P(id): P<String>) -> R {
-    yr(crate::yt::cached(&format!("a:{id}"), 1800, crate::yt::album(&st.root, &id)).await)
+    yr(kept(&st, &format!("a:{id}"), 1800, crate::yt::album(&st.root, &id)).await)
 }
 async fn yt_playlist(St(st): S, P(id): P<String>) -> R {
-    let root = st.root.clone();
-    let id2 = id.clone();
+    yr(playlist_kept(&st, &id).await)
+}
+async fn playlist_kept(st: &State, id: &str) -> Result<Value, String> {
+    let bare = id.strip_prefix("VL").unwrap_or(id);
     // playlists da conta (privadas) só abrem pelo helper com login; as públicas seguem pelo caminho normal
-    let r = crate::yt::cached(&format!("p:{id}"), 600, async move {
-        match crate::yt::playlist(&root, &id2).await {
-            Ok(v) => Ok(v),
-            Err(e) => match crate::helper::get(&format!("/playlist/{}", id2.strip_prefix("VL").unwrap_or(&id2))).await {
-                Ok(v) if v["tracks"].as_array().map(|a| !a.is_empty()).unwrap_or(false) => Ok(v),
+    kept(st, &format!("p:{bare}"), 600, async {
+        match crate::yt::playlist(&st.root, bare).await {
+            Err(e) if !e.starts_with(NO_NET) => match crate::helper::get(&format!("/playlist/{bare}")).await {
+                Ok(v) if v["tracks"].as_array().map_or(false, |a| !a.is_empty()) => Ok(v),
                 _ => Err(e),
             },
+            r => r,
         }
-    }).await;
-    yr(r)
+    }).await
 }
 async fn yt_artist(St(st): S, P(id): P<String>) -> R {
-    yr(crate::yt::cached(&format!("r:{id}"), 1200, crate::yt::artist(&st.root, &id)).await)
+    yr(kept(&st, &format!("r:{id}"), 1200, crate::yt::artist(&st.root, &id)).await)
+}
+const NO_NET: &str = "Sem internet";
+
+fn page_file(st: &State, key: &str) -> std::path::PathBuf {
+    let c: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '.' }).take(120).collect();
+    // o Windows não separa maiúscula de minúscula no nome, e os códigos do YouTube separam
+    let h = key.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+    st.dir.join("telas").join(format!("{c}.{h:08x}.json"))
+}
+/// Tela do YouTube que também fica guardada no PC: sem internet (ou se o YouTube falhar) abre a última que deu certo.
+async fn kept<F: std::future::Future<Output = Result<Value, String>>>(st: &State, key: &str, ttl: u64, f: F) -> Result<Value, String> {
+    let file = page_file(st, key);
+    let full = |v: &Value| ["tracks", "sections"].iter().any(|k| v[*k].as_array().map_or(false, |a| !a.is_empty()));
+    let r = crate::yt::cached(key, ttl, async {
+        let v = f.await?;
+        if full(&v) {
+            let _ = fs::create_dir_all(st.dir.join("telas"));
+            write_json(&file, &v, false);
+        }
+        Ok(v)
+    }).await;
+    match r {
+        Ok(v) if full(&v) => Ok(v),
+        other => {
+            let mut old = read_json(&file, Value::Null);
+            if !full(&old) { return other; }
+            old["saved"] = json!(true);
+            Ok(old)
+        }
+    }
+}
+/// Guarda por trás as playlists da conta, para abrirem sem internet mesmo as que ainda não foram abertas.
+pub fn keep_library(st: Arc<State>, lib: &Value) {
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let ids: Vec<String> = lib["sections"].as_array().into_iter().flatten().flat_map(|x| x["items"].as_array().cloned().unwrap_or_default())
+        .filter(|i| i["kind"] == "playlist").map(|i| s(&i, "id")).filter(|i| !i.is_empty())
+        .filter(|i| fs::metadata(page_file(&st, &format!("p:{}", i.strip_prefix("VL").unwrap_or(i)))).and_then(|m| m.modified()).ok()
+            .and_then(|t| t.elapsed().ok()).map_or(true, |d| d.as_secs() > 12 * 3600)).take(60).collect();
+    if ids.is_empty() || BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
+    tokio::spawn(async move {
+        for id in ids {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if let Err(e) = playlist_kept(&st, &id).await { if e.starts_with(NO_NET) { break; } }
+        }
+        BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
 }
 async fn yt_upnext(St(st): S, P(id): P<String>) -> R {
     yr(crate::yt::cached(&format!("u:{id}"), 900, crate::yt::up_next(&st.root, &id)).await)
@@ -660,6 +716,7 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/registro", get(extra::registro))
         .route("/api/lyrics/{id}", get(lyrics::get_lyrics))
         .route("/api/lyrics/{id}/custom", post(lyrics::set_custom).delete(lyrics::remove_custom))
+        .route("/api/lyrics/{id}/sync", get(crate::lyrics::sync))
         .route("/api/lyrics/{id}/offset", post(lyrics::set_offset))
         .route("/api/lyrics-repo", get(lyrics::list_repo).delete(lyrics::clear_repo))
         .route("/api/lyrics-repo/export", post(lyrics::export_repo))

@@ -8,6 +8,7 @@ mod downloads;
 mod extra;
 mod helper;
 mod lyrics;
+mod sincronia;
 mod mobile;
 mod more;
 mod net;

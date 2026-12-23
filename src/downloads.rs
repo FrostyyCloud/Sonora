@@ -130,7 +130,7 @@ pub async fn open_folder(St(st): S) -> R {
     Ok(Json(json!({ "ok": true })))
 }
 
-fn ffmpeg_path() -> PathBuf {
+pub fn ffmpeg_path() -> PathBuf {
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("ffmpeg.exe")));
     match beside { Some(p) if p.exists() => p, _ => PathBuf::from("ffmpeg") }
 }

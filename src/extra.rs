@@ -300,6 +300,7 @@ pub async fn library_yt(St(st): S) -> R {
     let has = |v: &Value| v["sections"].as_array().map_or(false, |a| a.iter().any(|s| s["items"].as_array().map_or(false, |i| !i.is_empty())));
     if has(&v) {
         write_json(&cache, &v, false);
+        crate::api::keep_library(st.clone(), &v);
     } else if v["failed"] == true || v["loggedIn"] == true {
         let old = read_json(&cache, Value::Null);
         if has(&old) { v = old; }

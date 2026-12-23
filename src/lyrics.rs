@@ -330,6 +330,12 @@ fn store(repo: &mut Value, name: &str, r: &Value) {
     }
 }
 
+/// O acerto feito à mão vale só para a letra em que foi feito: outra fonte tem outro tempo.
+/// Os antigos não diziam a fonte; esses valem enquanto o som da música não disser outra coisa.
+fn mine(repo: &Value, provider: &str) -> bool {
+    match repo["offsetFor"].as_str() { Some(p) => p == provider, None => repo["fit"][provider]["sure"] != true }
+}
+
 fn pack(id: &str, repo: &Value, provider: &str, data: &Value) -> Value {
     let mut available = vec![];
     if !repo["custom"].is_null() { available.push(json!({ "id": "custom", "name": "Sua letra", "synced": !repo["custom"]["synced"].is_null() })); }
@@ -337,9 +343,18 @@ fn pack(id: &str, repo: &Value, provider: &str, data: &Value) -> Value {
         let c = &repo["cache"][p];
         if !c.is_null() && c != "miss" { available.push(json!({ "id": p, "name": provider_name(p), "synced": !c["synced"].is_null(), "words": has_words(c) })); }
     }
+    let auto = &repo["fit"][provider];
+    let sure = auto["sure"] == true;
+    let (offset, by) = match repo["offset"].as_f64() {
+        Some(o) if mine(repo, provider) => (o, "voce"),
+        _ if sure => (auto["o"].as_f64().unwrap_or(0.0), "som"),
+        _ => (0.0, "original"),
+    };
     json!({
         "id": id, "provider": provider, "providerName": provider_name(provider), "synced": data["synced"], "text": data["plain"].as_str().unwrap_or(""),
-        "offset": repo["offset"].as_f64().unwrap_or(0.0), "available": available,
+        "offset": offset, "offsetBy": by, "auto": if sure { auto["o"].clone() } else { Value::Null }, "available": available,
+        // falta ouvir a música para conferir o tempo desta letra
+        "check": !data["synced"].is_null() && auto.is_null(),
         // "palavra" = tempo real de cada palavra; "linha" = só a linha tem tempo e o app reparte
         "timing": if has_words(data) { "palavra" } else if data["synced"].is_null() { "nenhum" } else { "linha" },
     })
@@ -369,7 +384,7 @@ pub async fn get_lyrics(St(st): S, P(id): P<String>, Query(q): Query<HashMap<Str
         let r = fetch_one(&st, &provider, &c, &repo).await;
         if let Some(r) = &r { store(&mut repo, &provider, r); }
         let ok = r.as_ref().map_or(false, |x| !x.is_null());
-        if ok { repo["chosen"] = json!(provider); }
+        if ok { repo["chosen"] = json!(provider); repo["picked"] = json!(true); repo["fit"].as_object_mut().map(|o| o.remove(&provider)); }
         save(&st, &id, &repo);
         let ch = s(&repo, "chosen");
         let (pv, data) = if ok { (provider.clone(), r.unwrap()) } else { (if ch.is_empty() { provider.clone() } else { ch.clone() }, repo["cache"][&ch].clone()) };
@@ -418,6 +433,7 @@ pub async fn set_custom(St(st): S, P(id): P<String>, Json(b): Json<Value>) -> R 
     };
     if custom["plain"] == "" && custom["synced"].is_null() { return Err(ApiErr("O arquivo está vazio.".into())); }
     repo["custom"] = custom;
+    repo["fit"].as_object_mut().map(|o| o.remove("custom"));
     repo["chosen"] = json!("custom");
     if let (Some(m), Some(n)) = (repo["meta"].as_object().cloned().or(Some(Default::default())), b["meta"].as_object()) {
         let mut m = m;
@@ -437,10 +453,100 @@ pub async fn remove_custom(St(st): S, P(id): P<String>) -> R {
 pub async fn set_offset(St(st): S, P(id): P<String>, Json(b): Json<Value>) -> R {
     let mut repo = load(&st, &id);
     let off = b["offset"].as_f64().unwrap_or(0.0).clamp(-10.0, 10.0);
-    repo["offset"] = json!(off);
+    // "auto": volta a valer o tempo achado pelo som
+    if b["auto"] == true {
+        repo.as_object_mut().map(|o| { o.remove("offset"); o.remove("offsetFor") });
+    } else {
+        repo["offset"] = json!(off);
+        repo["offsetFor"] = repo["chosen"].clone();
+    }
     save(&st, &id, &repo);
     Ok(Json(json!({ "offset": off })))
 }
+/// Música que o YouTube não manda inteira para o app: com a conta conectada ele ainda manda o começo do arquivo.
+/// É perto de um minuto de música, e já serve para ouvir a voz.
+async fn part(id: &str) -> Option<Vec<u8>> {
+    let j = crate::helper::get(&format!("/formats/{id}?client=YTMUSIC")).await.ok()?;
+    let f = j["formats"].as_array()?.iter().filter(|f| f["url"].is_string() && s(f, "mime").contains("opus") && f["drc"] != true)
+        .min_by_key(|f| f["bitrate"].as_u64().unwrap_or(u64::MAX))?.clone();
+    let end = f["bitrate"].as_u64().unwrap_or(56_000).clamp(24_000, 200_000) * 55 / 8;
+    let r = crate::net::http().get(s(&f, "url")).header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)").header("Range", format!("bytes=0-{end}")).timeout(Duration::from_secs(25)).send().await.ok()?;
+    if !r.status().is_success() { return None; }
+    r.bytes().await.ok().map(|b| b.to_vec())
+}
+/// Bytes do som de uma música que não está baixada (do mesmo jeito que o player toca).
+async fn sound(st: &State, id: &str) -> Option<Vec<u8>> {
+    let src = match crate::yt::audio_source(&st.root, id).await { Ok(s) => s, Err(_) => return part(id).await };
+    if src.size > 24_000_000 { return None; }
+    let mut out: Vec<u8> = vec![];
+    loop {
+        let end = out.len() as u64 + 2 * 1024 * 1024 - 1;
+        let r = crate::net::http().get(&src.url).header("User-Agent", &src.ua).header("Range", format!("bytes={}-{end}", out.len())).timeout(Duration::from_secs(40)).send().await.ok()?;
+        if r.status().as_u16() == 416 { break; }
+        if !r.status().is_success() { return None; }
+        let whole = r.status().as_u16() == 200;
+        let b = r.bytes().await.ok()?;
+        out.extend_from_slice(&b);
+        if whole || b.len() < 2 * 1024 * 1024 || (src.size > 0 && out.len() as u64 >= src.size) || out.len() > 24_000_000 { break; }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Ouve a música e acerta a letra: mede todas as que têm tempo, fica com a que encaixa melhor e guarda o acerto.
+pub async fn sync(St(st): S, P(id): P<String>) -> R {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _g = ONE.lock().await; // uma música por vez: o PC pode estar rodando um jogo
+    let mut repo = load(&st, &id);
+    let done = |repo: &Value| { let ch = s(repo, "chosen"); let d = if ch == "custom" { &repo["custom"] } else { &repo["cache"][&ch] }; if ch.is_empty() { Value::Null } else { pack(&id, repo, &ch, d) } };
+    if done(&repo)["check"] != true { return Ok(Json(done(&repo))); }
+    let file = crate::downloads::local_file(&st, &id).map(|d| s(&d, "file"));
+    let whole = file.is_some() || crate::yt::audio_source(&st.root, &id).await.is_ok();
+    let bytes = if file.is_some() { vec![] } else { sound(&st, &id).await.ok_or_else(|| ApiErr("Não deu para ouvir a música agora.".into()))? };
+    let heard = tokio::task::spawn_blocking(move || {
+        let pcm = crate::sincronia::decode(&crate::downloads::ffmpeg_path(), file.as_deref(), bytes)?;
+        Some((crate::sincronia::seconds(&pcm), crate::sincronia::voice(&pcm)))
+    }).await.ok().flatten().ok_or_else(|| ApiErr("Não deu para ouvir a música agora.".into()))?;
+    let (secs, voice) = heard;
+    repo = load(&st, &id); // pode ter mudado enquanto ouvia
+    let mut best = measure(&mut repo, &voice, whole);
+    // a letra foi escolhida sem saber a duração certa e não encaixou: procura de novo, agora sabendo
+    let known = repo["meta"]["duration"].as_f64().unwrap_or(0.0);
+    // (só um pedaço da música não diz a duração)
+    if best.is_none() && whole && (known - secs).abs() > 3.0 && s(&repo, "chosen") != "custom" {
+        let c = Ctx { id: id.clone(), title: s(&repo["meta"], "title"), artist: s(&repo["meta"], "artist"), album: s(&repo["meta"], "album"), duration: secs };
+        repo["meta"]["duration"] = json!(secs.round());
+        let empty = json!({ "cache": {} });
+        let names = ["lrcred", "lrclib", "netease"];
+        for (p, r) in names.iter().zip(futures_join(names.iter().map(|p| fetch_one(&st, p, &c, &empty))).await) {
+            if let Some(r) = r.filter(|r| !r.is_null()) { store(&mut repo, p, &r); }
+        }
+        repo["fit"] = json!({});
+        best = measure(&mut repo, &voice, whole);
+    }
+    let ch = s(&repo, "chosen");
+    if let Some(p) = best {
+        // só troca de fonte quando a atual não encaixou, ou quando a outra tem o tempo de cada palavra
+        let better = repo["fit"][&ch]["sure"] != true || (has_words(&repo["cache"][&p]) && !has_words(&repo["cache"][&ch]));
+        if ch != "custom" && repo["picked"] != true && better { repo["chosen"] = json!(p); }
+    }
+    save(&st, &id, &repo);
+    Ok(Json(done(&repo)))
+}
+/// Mede cada letra com tempo e guarda em `fit`. Devolve a melhor entre as que encaixaram com certeza.
+fn measure(repo: &mut Value, voice: &crate::sincronia::Voice, whole: bool) -> Option<String> {
+    let mut best: Option<(bool, f64, String)> = None;
+    for p in ORDER.iter().copied().chain(["custom"]) {
+        let d = if p == "custom" { &repo["custom"] } else { &repo["cache"][p] };
+        let Some(lines) = d["synced"].as_array() else { continue };
+        let (words, f) = (has_words(d), crate::sincronia::fit(voice, lines));
+        let sure = f.map_or(false, |f| crate::sincronia::sure(&f) && (whole || f.margin >= 0.6)); // só com um pedaço, exige mais
+        repo["fit"][p] = json!({ "o": f.map(|f| r3(f.offset)), "sure": sure });
+        let score = f.map_or(0.0, |f| f.score);
+        if sure && p != "custom" && best.as_ref().map_or(true, |b| (words, score) > (b.0, b.1)) { best = Some((words, score, p.into())); }
+    }
+    best.map(|b| b.2)
+}
+
 pub async fn list_repo(St(st): S) -> R {
     let mut out = vec![];
     for e in fs::read_dir(dir(&st)).into_iter().flatten().flatten() {
@@ -469,7 +575,7 @@ pub async fn clear_repo(St(st): S) -> R {
         let mut r = read_json(&p, Value::Null);
         if r.is_null() { continue; }
         if !r["custom"].is_null() || !r["offset"].is_null() {
-            if let Some(o) = r.as_object_mut() { o.remove("cache"); o.remove("chosen"); o.remove("missAt"); }
+            if let Some(o) = r.as_object_mut() { o.remove("cache"); o.remove("fit"); o.remove("chosen"); o.remove("missAt"); }
             write_json(&p, &r, false);
         } else {
             let _ = fs::remove_file(&p);
@@ -551,6 +657,19 @@ mod tests {
     fn tempo_por_palavra_ruim_e_descartado() {
         let w: Vec<Value> = (0..20).map(|i| json!({ "w": "a", "t": i as f64 * 0.01, "e": i as f64 * 0.01 })).collect();
         assert!(!has_words(&json!({ "synced": trust(vec![json!({ "t": 0, "text": "a", "words": w })]) })));
+    }
+
+    #[test]
+    fn acerto_na_mao_vale_so_para_a_fonte_dele() {
+        let d = json!({ "synced": [{ "t": 1, "text": "a" }], "plain": "a" });
+        let mut r = json!({ "cache": { "lrcred": d, "lrclib": d }, "chosen": "lrcred", "offset": -10.0 });
+        let get = |r: &Value, p: &str| { let x = pack("x", r, p, &r["cache"][p]); (x["offset"].as_f64().unwrap(), s(&x, "offsetBy"), x["check"] == true) };
+        assert_eq!(get(&r, "lrcred"), (-10.0, "voce".into(), true)); // antigo, som ainda não ouvido
+        r["fit"] = json!({ "lrcred": { "o": 0.02, "sure": true }, "lrclib": { "o": 5.0, "sure": false } });
+        assert_eq!(get(&r, "lrcred"), (0.02, "som".into(), false));
+        r["offset"] = json!(0.4); r["offsetFor"] = json!("lrcred");
+        assert_eq!(get(&r, "lrcred"), (0.4, "voce".into(), false));
+        assert_eq!(get(&r, "lrclib"), (0.0, "original".into(), false));
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { mountLyrics, LYRIC_STYLES, LYRIC_FONTS, lyricStyle, lyricFont } from '.
 import { initPersonalizar } from './personalizar.js';
 import { initContas } from './contas.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
+import { initOficial } from './oficial.js';
 import { initNovidades } from './novidades.js';
 import { initBuscaPlaylists } from './busca-playlists.js';
 const $ = (s, el = document) => el.querySelector(s);
@@ -14,6 +15,7 @@ const IN_SHELL = !!window.sonoraShell?.isShell;
 if (IN_SHELL) document.body.classList.add('shell');
 const view = $('#view');
 const audio = $('#audio');
+initOficial(audio);
 
 // ---------- utilidades ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -109,7 +111,7 @@ const ICON = {
 };
 
 const loading = () => (view.innerHTML = '<div class="loading"><div class="spinner"></div></div>');
-const showError = (e) => (view.innerHTML = `<div class="error-box">Não deu certo: ${esc(e.message || e)}</div>`);
+const showError = (e) => { view.innerHTML = `<div class="error-box"><span>${esc(e.message || e)}</span><button class="btn" id="err-again">Tentar de novo</button></div>`; $('#err-again').onclick = () => route(); };
 const kindLabel = { song: 'Música', album: 'Álbum', playlist: 'Playlist', artist: 'Artista', spotify: 'Playlist do Spotify' };
 
 // ---------- favoritas e downloads ----------
@@ -290,6 +292,7 @@ async function renderHome() {
     const local = recentList.filter((t) => downloaded.has(t.id));
     view.innerHTML = `<div><h1 class="page-title">Sem internet</h1><p class="muted">Suas músicas baixadas continuam tocando.</p>
       <div class="actions" style="margin:14px 0"><a class="btn primary" href="#/downloads">${ICON.dl} Abrir as baixadas</a><button class="btn" id="retry">Tentar de novo</button></div>
+      ${ytLib.length + myPlaylists.length ? `<h2>Suas playlists</h2><div class="row">${[...myPlaylists.map((p) => ({ ...p, kind: 'mypl' })), ...ytLib.filter((p) => !p.hidden)].map((p) => `<a class="card" href="#/${p.kind === 'mypl' ? 'mypl' : 'playlist'}/${esc(p.id)}"><div class="art">${p.kind === 'mypl' ? mosaicHTML(p) : `<img loading="lazy" src="${esc(bigThumb(p.thumb, 300))}" alt="">`}</div><div class="c-title">${esc(p.title)}</div></a>`).join('')}</div>` : ''}
       ${local.length ? '<h2>Tocadas recentemente (no PC)</h2>' + trackList(local, { context: 'Recentes' }) : ''}</div>`;
     $('#retry').onclick = () => route();
     return;
@@ -420,6 +423,12 @@ async function renderCollection(kind, id) {
   const extra = ` · ${d.tracks.length} músicas${total ? ', ' + Math.round(total / 60) + ' min' : ''}`;
   const item = { kind, id, title: d.title, thumb: d.thumb, subtitle: (d.artists?.map((a) => a.name).join(', ')) || d.subtitle || '' };
   view.innerHTML = `<div>${heroHTML({ kind: kind === 'album' ? 'Álbum' : 'Playlist', d, lk, extraMeta: extra, item })}${listHTML}</div>`;
+  if (d.saved || !navigator.onLine) {
+    await refreshDownloads();
+    const n = d.tracks.filter((t) => downloaded.has(t.id)).length;
+    view.querySelector('.tracks')?.insertAdjacentHTML('beforebegin', `<p class="off-note">${navigator.onLine ? 'O YouTube não respondeu. Esta é a lista guardada no PC.' : `Sem internet. ${n ? `${n} de ${d.tracks.length} músicas estão no PC e tocam normal.` : 'Nenhuma música desta lista está baixada.'}`}</p>`);
+    if (!navigator.onLine) view.querySelectorAll('.track').forEach((r) => r.classList.toggle('off', !downloaded.has(r.dataset.id)));
+  }
   const mine = kind === 'playlist' && ytLib.find((p) => p.id === id);
   if (mine) {
     const b = document.createElement('button');
@@ -1309,6 +1318,13 @@ const player = {
   get current() { return this.queue[this.index] || null; },
 
   playList(tracks, start = 0, { shuffle = false, radio = false, context = '', closed = false } = {}) {
+    // sem internet só entram as que estão no PC
+    if (!navigator.onLine) {
+      const from = tracks.slice(start).concat(tracks.slice(0, start)).find((t) => downloaded.has(t.id));
+      if (!from) return toast('Sem internet, e nenhuma destas músicas está baixada');
+      tracks = tracks.filter((t) => downloaded.has(t.id));
+      start = tracks.indexOf(from);
+    }
     let q = tracks.slice();
     if (shuffle) {
       const first = q.splice(start, 1)[0];
@@ -1409,6 +1425,11 @@ const player = {
     if (this.index < this.queue.length - 1) this.index++;
     else if (this.repeat === 'all') this.index = 0;
     else { if (this.radioSeed) this.extendRadio().then(() => { if (this.index < this.queue.length - 1) { this.index++; this.load(true); } }); return; }
+    // sem internet, pula as que não estão no PC
+    if (!navigator.onLine) {
+      const i = this.queue.findIndex((t, k) => k >= this.index && downloaded.has(t.id));
+      if (i > 0) this.index = i;
+    }
     this.load(true);
   },
   prev() {
@@ -1479,10 +1500,16 @@ audio.addEventListener('error', async () => {
   const asked = /bot|sign in|login|403|bloquead/i.test(why);
   if (asked && navigator.onLine) acc = await api('/account').catch(() => null);
   if (player.current?.id !== t.id) return;
+  // o YouTube não mandou o som para o app: toca pelo player oficial dele
+  let blocked = false;
+  if (asked && navigator.onLine) {
+    try { await audio.tocarOficial(t.id); failsInRow = 0; return; } catch (e) { blocked = !!e.blocked; }
+    if (player.current?.id !== t.id) return;
+  }
   // o YouTube recusou: pular a fila inteira só pioraria, então paramos e dizemos o que houve
   if (asked || ++failsInRow >= 3 || !navigator.onLine) {
     failsInRow = 0;
-    showPlayError(!navigator.onLine ? 'Sem internet. As músicas baixadas continuam tocando.' : asked && acc && acc.mode !== 'janela' ? 'O YouTube só toca esta música para quem entrou na conta.' : asked ? 'O YouTube recusou tocar esta música agora. Costuma passar sozinho depois de um tempo.' : 'Várias músicas seguidas não tocaram. Veja a internet e tente de novo.', !!acc && acc.mode !== 'janela');
+    showPlayError(!navigator.onLine ? 'Sem internet. As músicas baixadas continuam tocando.' : blocked ? 'O dono desta música só deixa tocar no site do YouTube.' : asked && acc && acc.mode !== 'janela' ? 'O YouTube só toca esta música para quem entrou na conta.' : asked ? 'O YouTube recusou tocar esta música agora. Costuma passar sozinho depois de um tempo.' : 'Várias músicas seguidas não tocaram. Veja a internet e tente de novo.', !!acc && acc.mode !== 'janela');
     return;
   }
   toast('Não deu para tocar esta música, indo para a próxima');
@@ -1559,10 +1586,23 @@ async function loadLyrics(t, { provider, force } = {}) {
     Object.assign(lyr, {
       synced: l?.synced ? buildWordTimes(l.synced, t.duration || audio.duration) : null,
       text: l?.text || '', provider: l?.provider || '', source: l?.providerName || '',
-      offset: l?.offset || 0, available: l?.available || [], timing: l?.timing || '', loading: false,
+      offset: l?.offset || 0, offsetBy: l?.offsetBy || '', available: l?.available || [], timing: l?.timing || '', loading: false,
     });
+    if (l?.check) checkLyricTime(t);
   } catch { lyr.loading = false; }
   renderLyrics();
+}
+
+/** O app ouve a música (no PC) e acerta o tempo da letra. Só na primeira vez de cada música. */
+async function checkLyricTime(t) {
+  const before = lyr;
+  const r = await api(`/lyrics/${t.id}/sync`).catch(() => null);
+  if (!r || lyr !== before || player.current?.id !== t.id) return;
+  if (r.provider !== lyr.provider) return loadLyrics(t, { force: true });
+  Object.assign(lyr, { offset: r.offset || 0, offsetBy: r.offsetBy });
+  const b = $('#fp-lyrics [data-lt="resetsync"]');
+  if (b) b.textContent = offLabel(lyr.offset);
+  syncLyrics();
 }
 
 /** Estima as sílabas de uma palavra (serve para repartir o tempo da linha entre as palavras). */
@@ -1601,7 +1641,7 @@ function buildWordTimes(lines, duration) {
 }
 
 // Ajuste automático: desconta o atraso real da saída de áudio do PC (Bluetooth, fones, etc.)
-const outLatency = () => { try { return ui.lyricsAuto && actx ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
+const outLatency = () => { try { return ui.lyricsAuto && actx && !audio.oficial ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
 const lyrDelay = () => ((window.__cfg?.lyricsDelay || 0) / 1000) + (lyr.offset || 0) - outLatency();
 
 // depois de pular na música, a letra reencontra o trecho na hora
@@ -1680,12 +1720,13 @@ function tapSync() {
 async function setLyrOffset(t, v) {
   v = Math.round(Math.max(-10, Math.min(10, v)) * 100) / 100;
   lyr.offset = v;
+  lyr.offsetBy = 'voce';
   await api(`/lyrics/${t.id}/offset`, { method: 'POST', body: { offset: v } });
   const b = $('#fp-lyrics [data-lt="resetsync"]');
   if (b) b.textContent = offLabel(v);
   syncLyrics();
 }
-const offLabel = (v) => (v ? `${Math.abs(v).toFixed(1).replace('.', ',')} s ${v > 0 ? 'antes' : 'depois'}` : 'no tempo');
+const offLabel = (v) => (lyr.offsetBy === 'som' ? 'no tempo' : v ? `${Math.abs(v).toFixed(1).replace('.', ',')} s ${v > 0 ? 'antes' : 'depois'}` : 'no tempo');
 
 /** Barrinha com ajustes da letra (aparece ao passar o mouse). */
 function lyricTools() {
@@ -1695,7 +1736,7 @@ function lyricTools() {
     .map((p) => `<option value="${p}">${{ lrcred: 'lrc.red', lrclib: 'LRCLIB', netease: 'NetEase', youtube: 'YouTube Music', lyricsovh: 'Lyrics.ovh' }[p]} (buscar)</option>`).join('');
   return `<div class="lyr-tools">
     <button data-lt="smaller" title="Letra menor">A−</button><button data-lt="bigger" title="Letra maior">A+</button>
-    ${lyr.synced ? `<span class="sep"></span><button data-lt="earlier" title="Mostrar a letra 0,1 s mais cedo">Mais cedo</button><button data-lt="resetsync" class="val" title="Voltar ao tempo original">${offLabel(off)}</button><button data-lt="later" title="Mostrar a letra 0,1 s mais tarde">Mais tarde</button><button data-lt="tap" title="Aperte no ritmo e o app acerta sozinho">Bater o tempo</button><span class="sep"></span><span class="lyr-badge">${lyr.timing === 'palavra' ? 'Tempo real' : 'Tempo estimado'}</span>` : ''}
+    ${lyr.synced ? `<span class="sep"></span><button data-lt="earlier" title="Mostrar a letra 0,1 s mais cedo">Mais cedo</button><button data-lt="resetsync" class="val" title="Voltar ao tempo que o app achou ouvindo a música">${offLabel(off)}</button><button data-lt="later" title="Mostrar a letra 0,1 s mais tarde">Mais tarde</button><button data-lt="tap" title="Aperte no ritmo e o app acerta sozinho">Bater o tempo</button><span class="sep"></span><span class="lyr-badge">${lyr.timing === 'palavra' ? 'Tempo real' : 'Tempo estimado'}</span>` : ''}
     <span class="sep"></span>
     <select data-lt="provider" title="De onde vem a letra">${opts}${more}</select>
     <button data-lt="import" title="Usar um arquivo .lrc ou .txt seu">${ICON.upload}</button>
@@ -1736,7 +1777,7 @@ document.addEventListener('click', async (e) => {
   else if (a === 'earlier') setOff((lyr.offset || 0) + 0.1);
   else if (a === 'later') setOff((lyr.offset || 0) - 0.1);
   else if (a === 'tap') tapSync();
-  else if (a === 'resetsync') setOff(0);
+  else if (a === 'resetsync') { await api(`/lyrics/${t.id}/offset`, { method: 'POST', body: { auto: true } }); loadLyrics(t, { force: true }); }
   else if (a === 'import') importLyricsFile();
   else if (a === 'copy') navigator.clipboard?.writeText(lyr.text || '').then(() => toast('Letra copiada'));
   else if (a === 'rmcustom') { await api(`/lyrics/${t.id}/custom`, { method: 'DELETE' }); toast('Voltou à letra da internet'); loadLyrics(t, { force: true }); }
@@ -2685,7 +2726,7 @@ player.updateNowPlaying = function () {
 
 let analyser = null, silentFor = 0, skipping = false;
 setInterval(() => {
-  if (!fx.skipSilence || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
+  if (!fx.skipSilence || audio.oficial || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
   const an = getAnalyser();
   if (!an) return;
   const buf = new Float32Array(an.fftSize);
