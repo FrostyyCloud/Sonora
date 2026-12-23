@@ -1365,7 +1365,7 @@ const player = {
   async load(autoplay, startAt = 0) {
     const t = this.current;
     if (!t) return;
-    $('#play').classList.add('loading');
+    $('#play').classList.toggle('buffering', !!autoplay);
     audio.src = '/api/stream/' + encodeURIComponent(t.id);
     if (startAt) audio.currentTime = startAt;
     this.updateNowPlaying();
@@ -1482,17 +1482,17 @@ function setPlayIcons(playing) {
 }
 setPlayIcons(false);
 
-audio.addEventListener('playing', () => $('#play').classList.remove('loading'));
-audio.addEventListener('waiting', () => $('#play').classList.add('loading'));
+audio.addEventListener('playing', () => $('#play').classList.remove('buffering'));
+audio.addEventListener('waiting', () => $('#play').classList.add('buffering'));
 audio.addEventListener('play', () => setPlayIcons(true));
-audio.addEventListener('pause', () => { setPlayIcons(false); $('#play').classList.remove('loading'); player.save(); });
+audio.addEventListener('pause', () => { setPlayIcons(false); $('#play').classList.remove('buffering'); player.save(); });
 audio.addEventListener('ended', () => player.next(true));
 let failsInRow = 0;
 let wantPlay = false; // ao abrir o app a última música só é preparada: se falhar aí, não incomoda
 audio.addEventListener('play', () => { wantPlay = true; });
 audio.addEventListener('playing', () => { failsInRow = 0; });
 audio.addEventListener('error', async () => {
-  $('#play').classList.remove('loading');
+  $('#play').classList.remove('buffering');
   const t = player.current;
   if (!t || !audio.src || !wantPlay) return;
   wantPlay = false;
