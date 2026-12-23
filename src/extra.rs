@@ -268,7 +268,9 @@ pub async fn backup_post(St(st): S, Json(d): Json<Value>) -> R {
 
 // ---------- conta do YouTube (via helper) e registro ----------
 pub async fn account_info() -> R {
-    Ok(Json(crate::helper::get("/account").await.unwrap_or(json!({ "loggedIn": false }))))
+    let mut a = crate::helper::get("/account").await.unwrap_or(json!({ "loggedIn": false }));
+    a["expired"] = json!(a["loggedIn"] == true && REFUSED.load(std::sync::atomic::Ordering::SeqCst));
+    Ok(Json(a))
 }
 pub async fn yt_pl_add(P((id, vid)): P<(String, String)>) -> R {
     yt_pl_edit(id, vid, "add").await
@@ -293,6 +295,13 @@ pub async fn yt_pl_hide(St(st): S, Json(b): Json<Value>) -> R {
     put(&st, "ocultas.json", &h);
     Ok(Json(json!({ "ok": true })))
 }
+/// O YouTube recusou o login guardado (venceu ou foi encerrado): a tela pede para entrar de novo.
+static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Só vale como recusado com os dois sinais: biblioteca negada (401) e conta sem nome. Um só pode ser falha passageira.
+fn refused(lib: &Value, acc: &Value) -> bool {
+    lib["loggedIn"] == true && acc["loggedIn"] == true && s(acc, "name").is_empty()
+        && lib["sections"].as_array().map_or(false, |a| a.iter().any(|x| s(x, "title").contains("status code 401")))
+}
 /// Biblioteca da conta; guarda a última para aparecer também sem internet.
 pub async fn library_yt(St(st): S) -> R {
     let cache = st.dir.join("library-cache.json");
@@ -300,11 +309,15 @@ pub async fn library_yt(St(st): S) -> R {
     let has = |v: &Value| v["sections"].as_array().map_or(false, |a| a.iter().any(|s| s["items"].as_array().map_or(false, |i| !i.is_empty())));
     if has(&v) {
         write_json(&cache, &v, false);
-        crate::api::keep_library(st.clone(), &v);
     } else if v["failed"] == true || v["loggedIn"] == true {
+        let no = match crate::helper::get("/account").await { Ok(a) => refused(&v, &a), Err(_) => false };
         let old = read_json(&cache, Value::Null);
         if has(&old) { v = old; }
+        v["expired"] = json!(no);
     }
+    REFUSED.store(v["expired"] == true, std::sync::atomic::Ordering::SeqCst);
+    // também com a lista antiga: as playlists públicas abrem mesmo com o login recusado
+    if has(&v) { crate::api::keep_library(st.clone(), &v); }
     let hidden = list(&st, "ocultas.json");
     if let Some(secs) = v["sections"].as_array_mut() {
         for sec in secs {
@@ -327,6 +340,7 @@ pub async fn account_cookie(Json(b): Json<Value>) -> R {
 pub async fn use_cookie(cookie: &str) -> Result<Value, String> {
     let info = crate::helper::post("/auth/cookie", &json!({ "cookie": cookie })).await?;
     if info["loggedIn"] != true { return Err("O YouTube não aceitou esse login. Tente de novo.".into()); }
+    REFUSED.store(false, std::sync::atomic::Ordering::SeqCst);
     crate::yt::clear_cache();
     Ok(info)
 }
@@ -355,4 +369,18 @@ pub async fn open_url(Json(b): Json<Value>) -> R {
 }
 pub async fn registro() -> R {
     Ok(Json(json!({ "entries": [], "counts": {}, "files": [], "session": "" })))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn login_recusado_precisa_dos_dois_sinais() {
+        let lib = |t: &str| json!({ "loggedIn": true, "sections": [{ "title": t, "items": [] }] });
+        let acc = |n: &str| json!({ "loggedIn": true, "mode": "janela", "name": n });
+        let no = "Não foi possível: failed with status code 401";
+        assert!(refused(&lib(no), &acc("")));
+        assert!(!refused(&lib(no), &acc("Ana")));
+        assert!(!refused(&lib("failed with status code 500"), &acc("")));
+        assert!(!refused(&json!({ "loggedIn": false, "failed": true, "sections": [] }), &acc("")));
+    }
 }

@@ -34,6 +34,10 @@ function Test-Newer($a, $b) {   # $a é mais nova que $b?
   try { return ([version](($a -split '-')[0])) -gt ([version](($b -split '-')[0])) } catch { return $true }
 }
 
+# Só um instalador por vez: dois juntos trocavam a mesma pasta e o app ficava fechado no fim
+$script:lock = New-Object System.Threading.Mutex($false, 'Local\SonoraInstalador')
+function Enter-Install { try { return $script:lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { return $true } }
+
 function Stop-Sonora {
   Get-Process -Name Sonora -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch {} }
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*\Sonora\*helper.mjs*' -or $_.CommandLine -like '*\Sonora\*start.js*' -or $_.CommandLine -like '*\Sonora\*server\index.js*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }
@@ -77,6 +81,7 @@ function Install-Sonora($target, $desktop, $startMenu, [scriptblock]$progress) {
   } finally { $archive.Dispose() }
 
   & $progress 90 'Trocando a versão…'
+  if (Get-Process -Name Sonora -ErrorAction SilentlyContinue) { $script:reopen = $true }  # a pessoa abriu o app no meio: volta no fim
   Stop-Sonora
   for ($t = 1; ; $t++) {
     try { if (Test-Path $final) { Move-Item $final $old -ErrorAction Stop }; break }
@@ -113,6 +118,8 @@ function Install-Sonora($target, $desktop, $startMenu, [scriptblock]$progress) {
 
 # ---------------- modo sem janela (testes) ----------------
 if ($Silent) {
+  if (-not (Enter-Install)) { return }
+  $script:reopen = $false
   $say = { param($p, $m) Write-Host ("[{0,3}%] {1}" -f $p, $m) }
   if ($Aviso) {
     $w = New-Object System.Windows.Forms.Form
@@ -127,7 +134,7 @@ if ($Silent) {
   try { Install-Sonora $Dir (-not $NoShortcuts) (-not $NoShortcuts) $say }
   finally {
     if ($Aviso) { $w.Close() }
-    if (-not $NoLaunch -and (Test-Path (Join-Path $Dir 'Sonora.exe'))) { Start-Process (Join-Path $Dir 'Sonora.exe') -WorkingDirectory $Dir }
+    if ((-not $NoLaunch -or $script:reopen) -and (Test-Path (Join-Path $Dir 'Sonora.exe'))) { Start-Process (Join-Path $Dir 'Sonora.exe') -WorkingDirectory $Dir }
   }
   return
 }
@@ -237,6 +244,7 @@ $bInstall.Add_Click({
   if ($bInstall.Text -eq 'Fechar') { $form.Close(); return }
   $target = $txt.Text.Trim()
   if (-not $target) { return }
+  if (-not (Enter-Install)) { [void][System.Windows.Forms.MessageBox]::Show('O Sonora já está sendo atualizado. Espere terminar.', 'Instalador do Sonora'); return }
   foreach ($c in @($txt, $browse, $cDesk, $cMenu, $cRun, $bInstall, $bCancel)) { $c.Enabled = $false }
   $note.Visible = $false; $bar.Visible = $true; $status.Top = 330
   try {

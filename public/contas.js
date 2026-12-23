@@ -7,8 +7,8 @@ export function initContas({ api, $, esc, ICON, toast, view, routes, cardHTML, r
 
   // ---------------------------------------------------------------- telas
   const youtubeCard = (acc) => `<div class="setting"><h3>YouTube Music</h3>
-    ${acc.loggedIn ? `<p>Conectado como <b>${esc(acc.name || 'sua conta')}</b>.</p>
-      ${acc.mode === 'codigo' ? `<p>Esta conta entrou pelo código. Entre pela janela para ter também o Início com recomendações suas e, se você tem Premium, o som de 256 kbps.</p><button class="btn primary" id="yt-open">Entrar pela janela</button> ` : ''}
+    ${acc.loggedIn ? `${acc.expired ? '<p>O YouTube recusou seu login. Ele pode ter vencido. Entre de novo para ver suas playlists novas e as curtidas.</p><button class="btn primary" id="yt-open">Entrar de novo</button> ' : `<p>Conectado como <b>${esc(acc.name || 'sua conta')}</b>.</p>`}
+      ${acc.mode === 'codigo' && !acc.expired ? `<p>Esta conta entrou pelo código. Entre pela janela para ter também o Início com recomendações suas e, se você tem Premium, o som de 256 kbps.</p><button class="btn primary" id="yt-open">Entrar pela janela</button> ` : ''}
       <button class="btn" id="logout">Desconectar</button>`
     : `<p>Traz suas playlists, curtidas e recomendações. Com YouTube Premium, toca em 256 kbps.</p>
       <button class="btn primary" id="yt-open">Entrar no YouTube Music</button>

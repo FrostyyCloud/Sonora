@@ -493,6 +493,7 @@ async function renderLibrary() {
       <p>Com a conta conectada, aparecem aqui suas playlists, curtidas e recomendações personalizadas.</p>
       <a class="btn primary" href="#/settings">Conectar conta</a></div>`;
   } else {
+    if (lib.expired) html += '<p class="off-note">O YouTube recusou seu login. Esta é a lista guardada no PC. <a class="link" href="#/settings?c=conta">Entrar de novo</a></p>';
     const hidden = ytLib.filter((p) => p.hidden).length;
     if (hidden) html += `<div class="actions" style="margin:0 0 12px"><button class="btn" id="yt-hidden">${showHidden ? 'Esconder as ocultas' : `Mostrar ocultas (${hidden})`}</button></div>`;
     html += lib.sections.map((s) => {
@@ -523,9 +524,9 @@ async function renderLibrary() {
 }
 
 // ---------- playlists da conta do YouTube ----------
-let ytLib = [];
+let ytLib = [], loginWarned = false;
 async function loadYtLib() {
-  try { const l = await api('/library'); ytLib = (l.sections || []).flatMap((s) => s.items || []); renderLibList(); return l; } catch { return { loggedIn: false, sections: [] }; }
+  try { const l = await api('/library'); ytLib = (l.sections || []).flatMap((s) => s.items || []); renderLibList(); if (l.expired && !loginWarned) { loginWarned = true; toast('O YouTube recusou seu login. Entre de novo em Configurações, Conta.'); } return l; } catch { return { loggedIn: false, sections: [] }; }
 }
 const ytEditable = (p) => p.kind === 'playlist';
 async function setHidden(id, hidden) {
@@ -807,7 +808,7 @@ async function renderAccount() {
     m.innerHTML = `<div class="acc-head"><div class="acc-who"><span class="acc-av">${photo ? `<img src="${esc(photo)}" alt="">` : letter || ICON.user}</span><div><b>${me.exists ? esc(me.name) : 'Sonora'}</b><span>${me.exists ? 'Conta local' : 'Sem conta local'}</span></div></div></div>
       ${me.exists ? `<a href="#/settings?c=perfil">${ICON.user} Meu perfil</a>` : `<button data-wz="create">${ICON.user} Criar conta local</button>`}
       <button data-open-accounts>${ICON.user} Trocar de conta…</button>
-      <a href="#/settings?c=conta">${ICON.play2} YouTube Music: ${a.loggedIn ? 'conectado' : 'conectar'}</a>
+      <a href="#/settings?c=conta">${ICON.play2} YouTube Music: ${a.expired ? 'entrar de novo' : a.loggedIn ? 'conectado' : 'conectar'}</a>
       <a href="#/personalizar">${ICON.palette} Personalizar</a>
       <a href="#/settings">${ICON.gear} Ajustes</a>
       <a href="#/stats">${ICON.chart} Replay</a>

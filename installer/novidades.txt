@@ -1,4 +1,9 @@
-﻿Versão 5.6
+﻿Versão 5.6.1
+- Conserto: playlists da conta ficam guardadas mesmo se o login vencer
+- Conserto: a atualização não roda mais duas vezes ao mesmo tempo
+- Aviso quando o YouTube recusa seu login, com botão para entrar de novo
+
+Versão 5.6
 - Letra em 3 estilos: Padrão (de volta e já ligado), Maré e Palavra viva
 - Fonte da letra bem mais robusta, com 5 opções para trocar
 - Nova cor de destaque: Prata
