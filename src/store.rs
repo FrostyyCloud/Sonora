@@ -64,7 +64,7 @@ fn default_cfg() -> Value {
     json!({
         "downloadDir": music.to_string_lossy(), "format": "original", "embedLyrics": true, "closeToTray": false,
         "gameMode": true, "logDetail": true, "logActions": true, "autoUpdate": true,
-        "lastUpdateCheck": 0, "saveLrc": true,
+        "lastUpdateCheck": 0, "saveLrc": true, "keepSongs": true, "keepLimitGb": 5,
         "lyricsProviders": { "lrclib": true, "netease": true, "youtube": true, "lyricsovh": true },
         "lyricsDelay": 0, "volume": 0.8, "normalize": true, "crossfade": 0
     })

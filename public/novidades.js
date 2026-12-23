@@ -1,12 +1,13 @@
 // Sonora — aba Novidades: o que mudou em cada versão, com botão para experimentar.
 import { LYRIC_STYLES } from './lyric-styles.js';
 
-const VERSION = '5.6';
+const VERSION = '5.7';
 const NEW = [
+  ['Só som direto', 'O player do YouTube saiu do Sonora, e os anúncios dele foram junto. Se o YouTube recusar uma música, o Sonora avisa e passa para a próxima da fila que está no PC.', '', ''],
+  ['Músicas guardadas', 'A música que toca inteira fica guardada no PC e toca de novo na hora, mesmo sem internet. Um ponto colorido na lista mostra quais são. Você escolhe o espaço máximo.', 'Ver o espaço usado', '#/settings?c=downloads'],
   ['Letra mais forte', 'O estilo Padrão voltou e é o de fábrica, junto de Maré e Palavra viva. A fonte agora é bem mais robusta, e dá para trocar entre cinco.', 'Escolher a letra', '#/personalizar?t=letra'],
   ['Letra no tempo certo', 'O Sonora agora ouve a música no seu PC, acha onde a voz começa e acerta a letra sozinho. Acontece na primeira vez de cada música.', '', ''],
   ['Playlists sem internet', 'As playlists da sua conta ficam guardadas no PC. Sem internet elas abrem do mesmo jeito e tocam as músicas baixadas.', 'Abrir as playlists', '#/library'],
-  ['Player do YouTube como plano B', 'Quando o YouTube não manda o som para o app, a música toca pelo player oficial dele, dentro do Sonora.', '', ''],
   ['Cor prata', 'Nova cor de destaque para botões, ícones e barras do app inteiro.', 'Escolher a cor', '#/personalizar?t=cores'],
   ['Letra por palavra', 'Quando a fonte traz o tempo de cada palavra, ela acende na hora em que é cantada. Quando não traz, a tela avisa que o tempo é estimado.', 'Ver os estilos', '#/personalizar?t=letra'],
   ['Página Personalizar', 'Temas, cores, letra, barra do player, formas, ordem do Início e o que aparece na tela. Dá para salvar seus temas e mandar para alguém.', 'Personalizar', '#/personalizar'],
@@ -20,7 +21,7 @@ const NEW = [
   ['Manter baixada', 'Ligue em uma playlist e as músicas novas dela baixam sozinhas. A tela Baixadas mostra o espaço usado e o que sumiu do PC.', 'Ver as baixadas', '#/downloads'],
   ['Tela cheia nova', 'A capa vira o cenário, a letra fica grande e os botões ficam mais fáceis de achar.', '', ''],
 ];
-const FIXES = ['5.6.1: a barra do player não quebra mais com um círculo branco gigante enquanto a música carrega', '5.6.1: playlists da conta ficam guardadas mesmo com o login vencido, com aviso para entrar de novo', '5.6.1: a atualização não roda mais duas vezes ao mesmo tempo', 'Página de cantor que às vezes dava erro', 'Mixes do YouTube que não abriam', 'Barra do player que ficava quebrada quando a janela perdia o foco', 'Acerto de tempo feito em uma letra não passa mais para a letra de outra fonte', 'Botão “Bater o tempo” para acertar a letra de uma música apertando no ritmo', 'Aviso claro quando o YouTube recusa tocar, em vez de pular a fila inteira', 'Músicas baixadas que sumiram da pasta continuam na lista, para baixar de novo'];
+const FIXES = ['5.7: o Sonora pede menos coisas ao YouTube, para ser recusado menos vezes', '5.7: downloads agora vão um de cada vez, com uma pausa entre eles', '5.7: o ajuste de volume de uma música não passa mais para a seguinte', '5.7: o botão de tocar volta a funcionar depois de uma falha', '5.6.1: a barra do player não quebra mais com um círculo branco gigante enquanto a música carrega', '5.6.1: playlists da conta ficam guardadas mesmo com o login vencido, com aviso para entrar de novo', '5.6.1: a atualização não roda mais duas vezes ao mesmo tempo', 'Página de cantor que às vezes dava erro', 'Mixes do YouTube que não abriam', 'Barra do player que ficava quebrada quando a janela perdia o foco', 'Acerto de tempo feito em uma letra não passa mais para a letra de outra fonte', 'Botão “Bater o tempo” para acertar a letra de uma música apertando no ritmo', 'Aviso claro quando o YouTube recusa tocar, em vez de pular a fila inteira', 'Músicas baixadas que sumiram da pasta continuam na lista, para baixar de novo'];
 const OLD = [
   ['5.0', ['Sonora reescrito em Rust: abre bem mais rápido e usa menos memória', 'Entrar com o Google e ver as playlists da conta', 'Criar, ocultar e mudar playlists do YouTube Music', 'Funciona sem internet com as músicas baixadas']],
   ['4.16', ['Rádios e rádio personalizada', 'Playlists inteligentes', 'Importar arquivos do Spotify e compartilhar por código', 'Temas prontos e fundo que pulsa', 'Várias contas no mesmo PC']],

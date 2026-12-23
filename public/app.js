@@ -6,7 +6,6 @@ import { mountLyrics, LYRIC_STYLES, LYRIC_FONTS, lyricStyle, lyricFont } from '.
 import { initPersonalizar } from './personalizar.js';
 import { initContas } from './contas.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
-import { initOficial } from './oficial.js';
 import { initNovidades } from './novidades.js';
 import { initBuscaPlaylists } from './busca-playlists.js';
 const $ = (s, el = document) => el.querySelector(s);
@@ -15,7 +14,6 @@ const IN_SHELL = !!window.sonoraShell?.isShell;
 if (IN_SHELL) document.body.classList.add('shell');
 const view = $('#view');
 const audio = $('#audio');
-initOficial(audio);
 
 // ---------- utilidades ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -148,6 +146,15 @@ function refreshFavButtons() {
 }
 
 let downloaded = new Set();
+let kept = new Set(); // tocaram inteiras e ficaram guardadas pelo Sonora
+const onPc = (id) => downloaded.has(id) || kept.has(id);
+async function refreshSaved() {
+  const d = await api('/guardadas').catch(() => null);
+  if (!d) return null;
+  kept = new Set(d.ids);
+  document.querySelectorAll('.track[data-id]').forEach((r) => r.classList.toggle('saved', kept.has(r.dataset.id) && !downloaded.has(r.dataset.id)));
+  return d;
+}
 let activeDownloads = [];
 async function refreshDownloads() {
   try {
@@ -213,7 +220,7 @@ function trackRowsHTML(tracks, { numbered = false, listKey, compact = false } = 
   return `<div class="tracks ${compact ? 'compact' : ''}" data-list="${esc(listKey)}">${head}${tracks.map((t, i) => {
     const isDl = downloaded.has(t.id);
     const isFav = favorites.has(t.id);
-    return `<div class="track ${player.current?.id === t.id ? 'playing' : ''}" data-index="${i}" data-id="${esc(t.id)}">
+    return `<div class="track ${player.current?.id === t.id ? 'playing' : ''} ${kept.has(t.id) && !isDl ? 'saved' : ''}" data-index="${i}" data-id="${esc(t.id)}">
       <span class="t-n">${numbered ? i + 1 : ''}</span>
       <img loading="lazy" decoding="async" src="${esc(bigThumb(t.thumb, 120))}" alt="">
       <div style="min-width:0"><div class="t-title" title="${esc(t.title)}">${esc(t.title)}</div>
@@ -289,7 +296,7 @@ async function renderHome() {
   const [data, recentList] = await Promise.all([api('/home'), api('/history/recent?limit=20').catch(() => [])]);
   if (data.offline || !navigator.onLine) {
     await refreshDownloads();
-    const local = recentList.filter((t) => downloaded.has(t.id));
+    const local = recentList.filter((t) => onPc(t.id));
     view.innerHTML = `<div><h1 class="page-title">Sem internet</h1><p class="muted">Suas músicas baixadas continuam tocando.</p>
       <div class="actions" style="margin:14px 0"><a class="btn primary" href="#/downloads">${ICON.dl} Abrir as baixadas</a><button class="btn" id="retry">Tentar de novo</button></div>
       ${ytLib.length + myPlaylists.length ? `<h2>Suas playlists</h2><div class="row">${[...myPlaylists.map((p) => ({ ...p, kind: 'mypl' })), ...ytLib.filter((p) => !p.hidden)].map((p) => `<a class="card" href="#/${p.kind === 'mypl' ? 'mypl' : 'playlist'}/${esc(p.id)}"><div class="art">${p.kind === 'mypl' ? mosaicHTML(p) : `<img loading="lazy" src="${esc(bigThumb(p.thumb, 300))}" alt="">`}</div><div class="c-title">${esc(p.title)}</div></a>`).join('')}</div>` : ''}
@@ -425,9 +432,9 @@ async function renderCollection(kind, id) {
   view.innerHTML = `<div>${heroHTML({ kind: kind === 'album' ? 'Álbum' : 'Playlist', d, lk, extraMeta: extra, item })}${listHTML}</div>`;
   if (d.saved || !navigator.onLine) {
     await refreshDownloads();
-    const n = d.tracks.filter((t) => downloaded.has(t.id)).length;
+    const n = d.tracks.filter((t) => onPc(t.id)).length;
     view.querySelector('.tracks')?.insertAdjacentHTML('beforebegin', `<p class="off-note">${navigator.onLine ? 'O YouTube não respondeu. Esta é a lista guardada no PC.' : `Sem internet. ${n ? `${n} de ${d.tracks.length} músicas estão no PC e tocam normal.` : 'Nenhuma música desta lista está baixada.'}`}</p>`);
-    if (!navigator.onLine) view.querySelectorAll('.track').forEach((r) => r.classList.toggle('off', !downloaded.has(r.dataset.id)));
+    if (!navigator.onLine) view.querySelectorAll('.track').forEach((r) => r.classList.toggle('off', !onPc(r.dataset.id)));
   }
   const mine = kind === 'playlist' && ytLib.find((p) => p.id === id);
   if (mine) {
@@ -869,7 +876,11 @@ async function renderSettings(_, params) {
       ${sw('embedLyrics', 'Gravar a letra dentro do arquivo', '', cfg.embedLyrics)}</div>
     <div class="setting"><h3>Pasta de downloads</h3>
       <div class="inline"><input type="text" id="downloadDir" value="${esc(cfg.downloadDir)}" style="flex:1;min-width:240px"><button class="btn" id="save-dir">Salvar</button><button class="btn" id="open-folder" title="Abrir pasta">${ICON.folder}</button></div>
-      <p style="margin:10px 0 0;font-size:13px">As músicas ficam organizadas em Artista \\ Álbum \\ Música.</p></div>`;
+      <p style="margin:10px 0 0;font-size:13px">As músicas ficam organizadas em Artista \\ Álbum \\ Música.</p></div>
+    <div class="setting"><h3>Músicas guardadas</h3>
+      <p>A música que toca inteira fica guardada no PC. Da próxima vez ela toca na hora, mesmo sem internet.</p>
+      ${sw('keepSongs', 'Guardar o que eu ouço', 'Quando enche, sai a que você não ouve há mais tempo', cfg.keepSongs !== false)}
+      <div class="inline" style="margin-top:12px"><label for="keepLimit">Espaço máximo</label><select id="keepLimit">${[1, 2, 5, 10, 20, 50].map((g) => `<option value="${g}" ${Number(cfg.keepLimitGb || 5) === g ? 'selected' : ''}>${g} GB</option>`).join('')}</select><span class="muted" id="keep-size"></span><button class="btn" id="keep-clear">Apagar as guardadas</button></div></div>`;
   }
 
   if (cat === 'conta') {
@@ -1223,6 +1234,18 @@ function wireSettings(cat, cfg) {
   root.querySelector('#embedLyrics')?.addEventListener('change', (e) => save({ embedLyrics: e.target.checked }));
   root.querySelectorAll('input[name=format]').forEach((r) => r.onchange = () => save({ format: r.value }));
   root.querySelector('#save-dir')?.addEventListener('click', () => save({ downloadDir: $('#downloadDir').value.trim() }));
+  root.querySelector('#keepSongs')?.addEventListener('change', (e) => save({ keepSongs: e.target.checked }));
+  if (root.querySelector('#keep-size')) {
+    const show = (d) => { const el = root.querySelector('#keep-size'); if (d && el) el.textContent = `${d.ids.length} ${d.ids.length === 1 ? 'música' : 'músicas'}, ${d.size < 1e9 ? Math.round(d.size / 1e6) + ' MB' : (d.size / 1e9).toFixed(1).replace('.', ',') + ' GB'}`; };
+    refreshSaved().then(show);
+    root.querySelector('#keepLimit').onchange = async (e) => { try { await api('/guardadas/limite', { method: 'POST', body: { gb: Number(e.target.value) } }); toast('Salvo'); show(await refreshSaved()); } catch (x) { toast(x.message); } };
+    root.querySelector('#keep-clear').onclick = async (e) => {
+      const b = e.currentTarget;
+      if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Apagar mesmo?'; setTimeout(() => { delete b.dataset.ok; b.textContent = 'Apagar as guardadas'; }, 4000); return; }
+      await api('/guardadas/limpar', { method: 'POST' }).catch((x) => toast(x.message));
+      show(await refreshSaved()); toast('Guardadas apagadas. As baixadas continuam.');
+    };
+  }
   root.querySelector('#open-fx')?.addEventListener('click', () => togglePop('#fx-panel'));
 
   // conta
@@ -1321,9 +1344,9 @@ const player = {
   playList(tracks, start = 0, { shuffle = false, radio = false, context = '', closed = false } = {}) {
     // sem internet só entram as que estão no PC
     if (!navigator.onLine) {
-      const from = tracks.slice(start).concat(tracks.slice(0, start)).find((t) => downloaded.has(t.id));
-      if (!from) return toast('Sem internet, e nenhuma destas músicas está baixada');
-      tracks = tracks.filter((t) => downloaded.has(t.id));
+      const from = tracks.slice(start).concat(tracks.slice(0, start)).find((t) => onPc(t.id));
+      if (!from) return toast('Sem internet, e nenhuma destas músicas está no PC');
+      tracks = tracks.filter((t) => onPc(t.id));
       start = tracks.indexOf(from);
     }
     let q = tracks.slice();
@@ -1366,6 +1389,8 @@ const player = {
     const t = this.current;
     if (!t) return;
     $('#play').classList.toggle('buffering', !!autoplay);
+    this.startAt = startAt;
+    this.gain = 1; this.applyVolume(); // o ajuste de volume é de cada música
     audio.src = '/api/stream/' + encodeURIComponent(t.id);
     if (startAt) audio.currentTime = startAt;
     this.updateNowPlaying();
@@ -1383,7 +1408,8 @@ const player = {
       this.applyVolume();
     }).catch(() => {});
     const nx = this.queue[this.index + 1];
-    if (nx) setTimeout(() => api('/source/' + nx.id).catch(() => {}), 4000);
+    if (nx) setTimeout(() => { if (this.current?.id === t.id && !audio.paused) api('/source/' + nx.id).catch(() => {}); }, 4000);
+    refreshSaved();
     if (this.queue.length - this.index < 4 && this.radioSeed) this.extendRadio();
     loadLyrics(t);
     renderQueues();
@@ -1418,6 +1444,7 @@ const player = {
 
   toggle() {
     if (!this.current) return;
+    if (audio.error) return this.load(true, audio.currentTime || this.startAt || 0); // a última música falhou ao abrir o app
     if (audio.paused) audio.play().catch(() => {}); else audio.pause();
   },
   next(auto = false) {
@@ -1428,7 +1455,7 @@ const player = {
     else { if (this.radioSeed) this.extendRadio().then(() => { if (this.index < this.queue.length - 1) { this.index++; this.load(true); } }); return; }
     // sem internet, pula as que não estão no PC
     if (!navigator.onLine) {
-      const i = this.queue.findIndex((t, k) => k >= this.index && downloaded.has(t.id));
+      const i = this.queue.findIndex((t, k) => k >= this.index && onPc(t.id));
       if (i > 0) this.index = i;
     }
     this.load(true);
@@ -1496,33 +1523,33 @@ audio.addEventListener('error', async () => {
   const t = player.current;
   if (!t || !audio.src || !wantPlay) return;
   wantPlay = false;
-  let why = '', acc = null;
+  let why = '';
   try { await api('/source/' + t.id); } catch (e) { why = e.message; }
-  const asked = /bot|sign in|login|403|bloquead/i.test(why);
-  if (asked && navigator.onLine) acc = await api('/account').catch(() => null);
   if (player.current?.id !== t.id) return;
-  // o YouTube não mandou o som para o app: toca pelo player oficial dele
-  let blocked = false;
-  if (asked && navigator.onLine) {
-    try { await audio.tocarOficial(t.id); failsInRow = 0; return; } catch (e) { blocked = !!e.blocked; }
-    if (player.current?.id !== t.id) return;
-  }
-  // o YouTube recusou: pular a fila inteira só pioraria, então paramos e dizemos o que houve
-  if (asked || ++failsInRow >= 3 || !navigator.onLine) {
+  const refused = /bot|sign in|login|403|bloquead|não liberou/i.test(why);
+  // o YouTube recusou: insistir na fila inteira só pioraria. Vai direto para a próxima que está no PC
+  if (refused || !navigator.onLine) {
     failsInRow = 0;
-    showPlayError(!navigator.onLine ? 'Sem internet. As músicas baixadas continuam tocando.' : blocked ? 'O dono desta música só deixa tocar no site do YouTube.' : asked && acc && acc.mode !== 'janela' ? 'O YouTube só toca esta música para quem entrou na conta.' : asked ? 'O YouTube recusou tocar esta música agora. Costuma passar sozinho depois de um tempo.' : 'Várias músicas seguidas não tocaram. Veja a internet e tente de novo.', !!acc && acc.mode !== 'janela');
-    return;
+    await refreshSaved();
+    if (player.current?.id !== t.id) return;
+    const i = player.queue.findIndex((x, k) => k > player.index && onPc(x.id));
+    if (i > 0) { toast(navigator.onLine ? `O YouTube recusou “${t.title}”. Tocando a próxima que está no PC.` : 'Sem internet. Tocando a próxima que está no PC.'); player.index = i; player.load(true); return; }
+    return showPlayError(navigator.onLine ? 'O YouTube recusou esta música agora. O Sonora volta a tentar mais tarde.' : 'Sem internet. As músicas que estão no PC continuam tocando.');
   }
+  if (++failsInRow >= 3) { failsInRow = 0; return showPlayError('Várias músicas seguidas não tocaram. Veja a internet e tente de novo.'); }
   toast('Não deu para tocar esta música, indo para a próxima');
   setTimeout(() => player.next(true), 1200);
 });
-function showPlayError(msg, enter = false) {
+function showPlayError(msg) {
   document.getElementById('play-error')?.remove();
   const d = document.createElement('div');
   d.id = 'play-error';
   d.setAttribute('role', 'alert');
-  d.innerHTML = `<span>${esc(msg)}</span>${enter ? '<a class="pe-main" href="#/settings?c=conta">Entrar na conta</a>' : ''}<button data-r>Tentar de novo</button><a href="#/downloads">Ver as baixadas</a><button data-x aria-label="Fechar">${ICON.x}</button>`;
-  d.querySelector('[data-r]').onclick = () => { d.remove(); player.load(true); };
+  d.innerHTML = `<span>${esc(msg)}</span><button data-r>Tentar de novo</button><a href="#/downloads">Ver as baixadas</a><button data-x aria-label="Fechar">${ICON.x}</button>`;
+  d.querySelector('[data-r]').onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    try { await api('/tentar/' + player.current.id, { method: 'POST' }); d.remove(); player.load(true); } catch (x) { toast(x.message); d.querySelector('[data-r]').disabled = false; }
+  };
   d.querySelectorAll('[data-x], a').forEach((x) => { x.onclick = () => d.remove(); });
   document.body.append(d);
 }
@@ -1642,7 +1669,7 @@ function buildWordTimes(lines, duration) {
 }
 
 // Ajuste automático: desconta o atraso real da saída de áudio do PC (Bluetooth, fones, etc.)
-const outLatency = () => { try { return ui.lyricsAuto && actx && !audio.oficial ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
+const outLatency = () => { try { return ui.lyricsAuto && actx ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
 const lyrDelay = () => ((window.__cfg?.lyricsDelay || 0) / 1000) + (lyr.offset || 0) - outLatency();
 
 // depois de pular na música, a letra reencontra o trecho na hora
@@ -2727,7 +2754,7 @@ player.updateNowPlaying = function () {
 
 let analyser = null, silentFor = 0, skipping = false;
 setInterval(() => {
-  if (!fx.skipSilence || audio.oficial || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
+  if (!fx.skipSilence || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
   const an = getAnalyser();
   if (!an) return;
   const buf = new Float32Array(an.fftSize);

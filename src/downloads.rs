@@ -79,11 +79,16 @@ pub async fn enqueue(St(st): S, Json(b): Json<Value>) -> R {
 
 fn spawn_job(st: Arc<State>, id: String) {
     tokio::spawn(async move {
-        let sem = SEM.get_or_init(|| Arc::new(Semaphore::new(2))).clone();
+        let sem = SEM.get_or_init(|| Arc::new(Semaphore::new(1))).clone();
         let _permit = sem.acquire().await.unwrap();
         if jobs(|j| j.get(&id).map_or(true, |x| x.cancelled)) { jobs(|j| j.remove(&id)); return; }
+        let da_rede = crate::guardadas::pega(&st, &id, false).is_none();
         match run(&st, &id).await {
-            Ok(()) => { jobs(|j| j.remove(&id)); }
+            Ok(()) => {
+                jobs(|j| j.remove(&id));
+                // respiro entre uma e outra: muito pedido seguido faz o YouTube recusar tudo
+                if da_rede { tokio::time::sleep(std::time::Duration::from_secs(5)).await; }
+            }
             Err(m) => {
                 let cancelled = jobs(|j| j.get(&id).map_or(true, |x| x.cancelled));
                 if cancelled { jobs(|j| j.remove(&id)); }
@@ -161,7 +166,13 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
     // 1) áudio, em pedaços (o YouTube limita pedidos grandes)
     let client = crate::net::http();
     let mut src = None;
+    // já está guardada: copia, sem pedir de novo
+    if let Some(d) = crate::guardadas::pega(st, id, false) {
+        fs::copy(s(&d, "file"), &raw).map_err(|e| e.to_string())?;
+        src = Some((s(&d, "mime"), s(&d, "codec"), d["bitrate"].as_u64().unwrap_or(0) as u32));
+    }
     'attempt: for attempt in 0..2 {
+        if src.is_some() { break; }
         let s_ = crate::yt::audio_source(&st.root, id).await?;
         let total = s_.size;
         let mut out = tokio::fs::File::create(&raw).await.map_err(|e| e.to_string())?;
@@ -180,10 +191,10 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
             if total > 0 { set(id, |j| j.progress = pos as f64 / total as f64 * 0.9); }
             if total == 0 && (buf.len() as u64) < CHUNK { break; }
         }
-        src = Some(s_);
+        src = Some((s_.mime, s_.codec, s_.bitrate));
         break;
     }
-    let src = src.ok_or("Não foi possível baixar o áudio")?;
+    let (mime, codec, bitrate) = src.ok_or("Não foi possível baixar o áudio")?;
 
     // 2) tags, capa e letra
     set(id, |j| j.status = "gravando tags".into());
@@ -207,7 +218,7 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
     }
     let lyric_text = lyric["text"].as_str().unwrap_or("").to_string();
 
-    let is_opus = src.mime.contains("opus");
+    let is_opus = mime.contains("opus");
     let fmt = s(&cfg, "format");
     let ext = match fmt.as_str() { "mp3" => "mp3", "flac" => "flac", _ => if is_opus { "opus" } else { "m4a" } };
     let dir = PathBuf::from(s(&cfg, "downloadDir")).join(safe(artist.split(',').next().unwrap_or(""))).join(safe(if album.is_empty() { "Singles" } else { &album }));
@@ -267,7 +278,7 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
         m.insert(id.to_string(), json!({
             "id": id, "title": title, "artist": artist, "artists": t["artists"], "album": t["album"], "thumb": t["thumb"],
             "duration": t["duration"], "file": file.to_string_lossy(), "format": ext,
-            "codec": if fmt == "original" || fmt.is_empty() { src.codec.clone() } else { ext.to_uppercase() }, "bitrate": src.bitrate, "at": now_ms(),
+            "codec": if fmt == "original" || fmt.is_empty() { codec } else { ext.to_uppercase() }, "bitrate": bitrate, "at": now_ms(),
         }));
         save_manifest(st, &m);
     }
@@ -279,7 +290,7 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
 pub async fn serve_local(d: &Value, range: Option<&str>) -> Response {
     let file = s(d, "file");
     let size = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-    let mime = match s(d, "format").as_str() { "opus" => "audio/ogg", "m4a" => "audio/mp4", "mp3" => "audio/mpeg", "flac" => "audio/flac", _ => "application/octet-stream" };
+    let mime = match s(d, "format").as_str() { "opus" => "audio/ogg", "m4a" => "audio/mp4", "webm" => "audio/webm", "mp3" => "audio/mpeg", "flac" => "audio/flac", _ => "application/octet-stream" };
     let Ok(mut f) = tokio::fs::File::open(&file).await else { return StatusCode::NOT_FOUND.into_response() };
     let (start, end, partial) = match range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split_once('-')) {
         Some((a, b)) => (a.parse().unwrap_or(0), b.parse().map(|e: u64| e.min(size.saturating_sub(1))).unwrap_or(size.saturating_sub(1)), true),

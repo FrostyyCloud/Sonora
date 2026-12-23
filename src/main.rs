@@ -6,6 +6,7 @@ mod blur;
 mod contas;
 mod downloads;
 mod extra;
+mod guardadas;
 mod helper;
 mod lyrics;
 mod sincronia;
@@ -26,6 +27,7 @@ pub fn port() -> u16 {
 fn main() {
     let st = Arc::new(store::State::load());
     if atualizar::on_start(&st) { return; }
+    guardadas::iniciar(&st.root);
     helper::start(port(), &st.dir);
     let listener = std::net::TcpListener::bind(("127.0.0.1", port())).expect("porta ocupada");
     listener.set_nonblocking(true).unwrap();

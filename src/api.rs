@@ -95,7 +95,7 @@ async fn get_config(St(st): S) -> R {
     ok(st.public_cfg())
 }
 async fn post_config(St(st): S, Json(b): Json<Value>) -> R {
-    const OK: [&str; 14] = ["downloadDir", "format", "embedLyrics", "closeToTray", "gameMode", "logDetail", "logActions", "autoUpdate", "saveLrc", "lyricsProviders", "lyricsDelay", "volume", "normalize", "crossfade"];
+    const OK: [&str; 15] = ["keepSongs", "downloadDir", "format", "embedLyrics", "closeToTray", "gameMode", "logDetail", "logActions", "autoUpdate", "saveLrc", "lyricsProviders", "lyricsDelay", "volume", "normalize", "crossfade"];
     let patch: Map<String, Value> = body_obj(&b).into_iter().filter(|(k, _)| OK.contains(&k.as_str())).collect();
     st.save_cfg(&patch);
     ok(st.public_cfg())
@@ -559,10 +559,17 @@ async fn yt_upnext(St(st): S, P(id): P<String>) -> R {
 async fn yt_resolve(St(st): S, Query(q): Q) -> R {
     yr(crate::yt::resolve_link(&st.root, &qs(&q, "url")).await)
 }
+async fn yt_tentar(P(id): P<String>) -> R {
+    crate::yt::tentar(&id).await.map_err(ApiErr)?;
+    ok(json!({ "ok": true }))
+}
 async fn yt_source(St(st): S, P(id): P<String>) -> R {
     if let Some(d) = downloads::local_file(&st, &id) {
         let size = fs::metadata(s(&d, "file")).map(|m| m.len()).unwrap_or(0);
         return ok(json!({ "local": true, "codec": d["codec"], "bitrate": d["bitrate"], "format": d["format"], "file": d["file"], "size": size }));
+    }
+    if let Some(d) = crate::guardadas::pega(&st, &id, false) {
+        return ok(json!({ "local": true, "guardada": true, "codec": d["codec"], "bitrate": d["bitrate"], "format": d["format"], "size": d["size"], "loudnessDb": d["loudnessDb"], "sampleRate": d["sampleRate"], "channels": d["channels"], "mime": d["mime"], "itag": d["itag"] }));
     }
     let s = crate::yt::audio_source(&st.root, &id).await.map_err(ApiErr)?;
     ok(json!({
@@ -572,6 +579,9 @@ async fn yt_source(St(st): S, P(id): P<String>) -> R {
 }
 async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response {
     if let Some(d) = downloads::local_file(&st, &id) {
+        return downloads::serve_local(&d, headers.get(header::RANGE).and_then(|v| v.to_str().ok())).await;
+    }
+    if let Some(d) = crate::guardadas::pega(&st, &id, true) {
         return downloads::serve_local(&d, headers.get(header::RANGE).and_then(|v| v.to_str().ok())).await;
     }
     for attempt in 0..2 {
@@ -603,7 +613,10 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CONTENT_LENGTH, len)
             .header(header::CONTENT_RANGE, format!("bytes {start}-{}/{total}", start + len.saturating_sub(1)))
-            .body(Body::from_stream(up.bytes_stream()))
+            .body(Body::from_stream(futures::TryStreamExt::inspect_ok(up.bytes_stream(), {
+                let (st, id, mut pos) = (st.clone(), id.clone(), start);
+                move |b| { crate::guardadas::trecho(&st, &id, &src, pos, b); pos += b.len() as u64; }
+            })))
             .unwrap();
     }
     StatusCode::BAD_GATEWAY.into_response()
@@ -720,6 +733,10 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/lyrics/{id}/offset", post(lyrics::set_offset))
         .route("/api/lyrics-repo", get(lyrics::list_repo).delete(lyrics::clear_repo))
         .route("/api/lyrics-repo/export", post(lyrics::export_repo))
+        .route("/api/guardadas", get(crate::guardadas::lista))
+        .route("/api/guardadas/limpar", post(crate::guardadas::limpar))
+        .route("/api/guardadas/limite", post(crate::guardadas::ajustar))
+        .route("/api/tentar/{id}", post(yt_tentar))
         .route("/api/downloads", get(downloads::list).post(downloads::enqueue))
         .route("/api/downloads/open-folder", post(downloads::open_folder))
         .route("/api/downloads/{id}", delete(downloads::remove))

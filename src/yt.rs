@@ -4,6 +4,7 @@ use rustypipe::model::richtext::ToPlaintext;
 use rustypipe::model::{AlbumItem, ArtistId, ArtistItem, MusicItem, MusicPlaylistItem, Thumbnail, TrackItem};
 use rustypipe::param::{Country, Language};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{collections::HashMap, future::Future, path::Path, sync::Mutex, time::{Duration, Instant}};
 use tokio::sync::OnceCell;
 
@@ -28,7 +29,6 @@ pub async fn init(root: &Path) -> Result<&'static RustyPipe, String> {
     RP.get_or_try_init(|| async {
         RustyPipe::builder()
             .storage_dir(root.join("rustypipe"))
-            .botguard_bin(std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("rustypipe-botguard.exe"))).filter(|p| p.exists()).map(|p| p.into_os_string()).unwrap_or_else(|| "rustypipe-botguard".into()))
             .lang(Language::Pt)
             .country(Country::Br)
             .build()
@@ -48,6 +48,7 @@ pub fn clear_cache() {
     if let Some(m) = MEMO.lock().unwrap().as_mut() { m.clear(); }
     if let Some(m) = SRC.lock().unwrap().as_mut() { m.clear(); }
     *NO_256.lock().unwrap() = None;
+    *RECUSA.lock().unwrap() = None;
 }
 
 /// Guarda a resposta por um tempo: abrir de novo uma tela já vista é instantâneo.
@@ -353,9 +354,9 @@ fn best_audio(list: &[Value]) -> Option<&Value> {
         (f["dub"] != true, f["drc"] != true, if opus { kbps * 5 / 4 } else { kbps })
     })
 }
-/// Confere se o arquivo abre de verdade, também no meio (alguns só entregam o começo).
+/// Confere se o arquivo abre de verdade, perto do fim (alguns só entregam o começo).
 async fn opens(url: &str, size: u64) -> bool {
-    let at = if size > 2_000_000 { 1_500_000 } else { 0 };
+    let at = size * 9 / 10; // os cortados entregam só o primeiro minuto
     match crate::net::http().get(url).header("User-Agent", UA).header("Range", format!("bytes={at}-{}", at + 1023)).timeout(Duration::from_secs(10)).send().await {
         Ok(r) => r.status().is_success(),
         Err(_) => false,
@@ -388,17 +389,67 @@ fn ready(id: &str) -> Option<Source> {
     SRC.lock().unwrap().as_ref().and_then(|m| m.get(id)).filter(|s| s.expires > Instant::now() + Duration::from_secs(60)).cloned()
 }
 
+/// O YouTube está pedindo login para provar que não é robô. Enquanto durar, ninguém insiste.
+struct Recusa { ate: Instant, passo: usize, testando: bool }
+static RECUSA: Mutex<Option<Recusa>> = Mutex::new(None);
+const ESPERAS_MIN: [u64; 4] = [10, 20, 40, 60];
+const AVISO: &str = "O YouTube pediu login para confirmar que você não é um bot";
+
+fn e_recusa(m: &str) -> bool { let m = m.to_lowercase(); m.contains(" bot") || m.contains("robô") }
+fn recusou() {
+    let mut g = RECUSA.lock().unwrap();
+    let passo = g.as_ref().map_or(0, |r| (r.passo + 1).min(ESPERAS_MIN.len() - 1));
+    *g = Some(Recusa { ate: Instant::now() + Duration::from_secs(ESPERAS_MIN[passo] * 60), passo, testando: false });
+}
+/// Está recusando? Passado o prazo continua valendo "sim" para quem clicou,
+/// e UM teste, com um cliente só, roda por trás com a música atual.
+pub fn recusando(id: &str) -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var("SONORA_TESTE_RECUSA").is_ok() { return true; } // só na versão de teste
+    let mut g = RECUSA.lock().unwrap();
+    let Some(r) = g.as_mut() else { return false };
+    if Instant::now() >= r.ate && !r.testando {
+        r.testando = true;
+        let id = id.to_string();
+        tokio::spawn(async move {
+            match from_client(&id, "VISIONOS", true, false).await {
+                Ok(s) => { SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, s); *RECUSA.lock().unwrap() = None; }
+                Err(m) if e_recusa(&m) => recusou(),
+                Err(_) => if let Some(r) = RECUSA.lock().unwrap().as_mut() { r.testando = false; r.ate = Instant::now() + Duration::from_secs(120); }, // rede ou só esta música: não conclui nada
+            }
+        });
+    }
+    true
+}
 pub async fn audio_source(root: &Path, id: &str) -> Result<Source, String> {
     if let Some(s) = ready(id) { return Ok(s); }
+    if recusando(id) { return Err(AVISO.into()); }
     let lock = BUSY.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_default().clone();
     let r = {
         let _g = lock.lock().await;
-        match ready(id) { Some(s) => Ok(s), None => find_audio(root, id).await }
+        match ready(id) { Some(s) => Ok(s), None if recusando(id) => Err(AVISO.into()), None => find_audio(root, id).await }
     };
     if let Some(m) = BUSY.lock().unwrap().as_mut() { m.remove(id); }
     let s = r?;
     SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), s.clone());
     Ok(s)
+}
+const CAMINHOS: [&str; 6] = ["VISIONOS", "ANDROID_VR", "TV_SIMPLY", "IOS", "YTMUSIC", "TV"];
+/// Último caminho que deu som.
+static BOM: AtomicUsize = AtomicUsize::new(0);
+/// "Tentar de novo" apertado pela pessoa: um pedido só, e no máximo um por minuto.
+pub async fn tentar(id: &str) -> Result<(), String> {
+    static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
+    if RECUSA.lock().unwrap().is_none() { return Ok(()); }
+    {
+        let mut u = ULTIMA.lock().unwrap();
+        if u.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { return Err("Ainda não. Espere um minuto para tentar de novo.".into()); }
+        *u = Some(Instant::now());
+    }
+    match from_client(id, "VISIONOS", true, false).await {
+        Ok(s) => { SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.into(), s); *RECUSA.lock().unwrap() = None; Ok(()) }
+        Err(m) => { if e_recusa(&m) { recusou(); } Err("O YouTube ainda está recusando.".into()) }
+    }
 }
 async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
     let bad = { let mut l = SUSPECT.lock().unwrap(); let n = l.len(); l.retain(|x| x != id); l.len() != n };
@@ -406,14 +457,28 @@ async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
     // conta com Premium: 256 kbps
     let try_hq = NO_256.lock().unwrap().map_or(true, |t| t < Instant::now());
     if try_hq {
-        match from_client(id, "YTMUSIC", true, true).await { Ok(s) => return Ok(s), Err(m) => eprintln!("256 kbps: {m}") }
+        match from_client(id, "YTMUSIC", true, true).await { Ok(s) => return Ok(s), Err(m) => {
+            eprintln!("256 kbps: {m}");
+            // conta fora do ar ou recusada: não insiste a cada música
+            let mut g = NO_256.lock().unwrap();
+            if g.map_or(true, |t| t < Instant::now()) { *g = Some(Instant::now() + Duration::from_secs(600)); }
+        } }
     }
-    // sem conta; o primeiro costuma entregar a música inteira, então só é testado depois de uma falha.
+    // sem conta: começa pelo caminho que funcionou por último. Só o VISIONOS dispensa teste, porque entrega a música inteira.
     // Por fim, a própria conta, para músicas que pedem login.
-    for (i, c) in ["VISIONOS", "ANDROID_VR", "TV_SIMPLY", "IOS", "YTMUSIC", "TV"].into_iter().enumerate() {
+    let bom = BOM.load(Ordering::Relaxed);
+    let mut robo = 0;
+    for i in std::iter::once(bom).chain((0..CAMINHOS.len()).filter(|i| *i != bom)) {
+        let c = CAMINHOS[i];
         match from_client(id, c, bad || i > 0, false).await {
-            Ok(s) => return Ok(s),
-            Err(m) => { eprintln!("som {c}: {m}"); why.get_or_insert(m); }
+            Ok(s) => { if i < 4 { BOM.store(i, Ordering::Relaxed); } return Ok(s); }
+            Err(m) => {
+                eprintln!("som {c}: {m}");
+                if e_recusa(&m) { robo += 1; }
+                // dois avisos de robô: o YouTube está recusando este PC, insistir só piora
+                if robo >= 2 { recusou(); return Err(AVISO.into()); }
+                why.get_or_insert(m);
+            }
         }
     }
     let rp = init(root).await?;
@@ -439,5 +504,10 @@ mod som {
         drc["drc"] = json!(true); dub["dub"] = json!(true);
         assert_eq!(best_audio(&[drc, dub, aac]).unwrap()["itag"], 140);
         assert!(best_audio(&[]).is_none());
+    }
+    #[test]
+    fn reconhece_recusa() {
+        assert!(e_recusa("Faça login para confirmar que você não é um bot") && e_recusa(AVISO));
+        assert!(!e_recusa("Faixa indisponível") && !e_recusa("O YouTube não liberou o arquivo (IOS)"));
     }
 }
