@@ -22,22 +22,33 @@ export function initOficial(audio) {
     // espera um pouco: se a próxima também vier por aqui, o quadro é o mesmo e nada pisca
     leaving = setTimeout(close, 6000);
   }
-  /** Na tela cheia o vídeo fica no lugar da capa, para não tapar a letra. */
+  /** O vídeo nunca fica por cima do app: na tela cheia ocupa o lugar da capa e, fora dela, um espaço só dele na barra lateral. */
   function place() {
     if (!card) return;
-    const fp = document.querySelector('#fp'), art = document.querySelector('#fp-art');
-    const r = fp && !fp.hidden && art ? art.getBoundingClientRect() : null;
-    const on = !!r && r.width >= 200;
-    document.body.classList.toggle('oficial-capa', on);
-    if (!on) { if (card.style.length) card.removeAttribute('style'); return; }
+    const q = (x) => document.querySelector(x), b = document.body.classList;
     const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1;
-    const h = Math.max(200, r.width * 9 / 16);
-    const css = `left:${r.left / z}px;right:auto;bottom:auto;top:${(r.top + Math.max(0, r.height - h) / 2) / z}px;width:${r.width / z}px;--yo-h:${h / z}px;animation:none`;
+    const fp = q('#fp'), art = q('#fp-art'), side = q('.side');
+    let r = fp && !fp.hidden && art ? art.getBoundingClientRect() : null;
+    const capa = !!r && r.width >= 200;
+    b.toggle('oficial-capa', capa);
+    const s = side?.getBoundingClientRect(), lado = !!s && s.width / z >= 199;
+    if (lado) {
+      let slot = q('#yo-lugar');
+      if (!slot) { slot = document.createElement('div'); slot.id = 'yo-lugar'; side.append(slot); }
+      slot.style.height = Math.max(200, (s.width / z) * 9 / 16) + 'px';
+      if (!capa) r = null;
+    }
+    b.toggle('oficial-lado', lado);
+    b.toggle('oficial-apertado', lado && s.height / z < 860);
+    if (!capa && lado) r = q('#yo-lugar').getBoundingClientRect();
+    if (!capa && !lado) { if (card.style.length) card.removeAttribute('style'); return; }
+    const w = Math.max(200, r.width / z), h = Math.max(200, w * 9 / 16);
+    const css = `left:${r.left / z}px;right:auto;bottom:auto;top:${r.top / z + (capa ? Math.max(0, r.height / z - h) / 2 : 0)}px;width:${w}px;--yo-h:${h}px;animation:none`;
     if (card.dataset.css !== css || !card.style.length) { card.dataset.css = css; card.style.cssText = css; }
   }
   function close() {
     clearInterval(placing);
-    document.body.classList.remove('oficial-capa');
+    document.body.classList.remove('oficial-capa', 'oficial-lado', 'oficial-apertado');
     clearTimeout(leaving);
     card?.remove();
     card = frame = null;

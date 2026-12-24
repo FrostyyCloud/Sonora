@@ -9,6 +9,7 @@ import { initContas } from './contas.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
 import { initOficial } from './oficial.js';
 import { initNovidades } from './novidades.js';
+import { initSala } from './sala.js';
 import { initBuscaPlaylists } from './busca-playlists.js';
 const $ = (s, el = document) => el.querySelector(s);
 // Rodando na janela própria do Sonora (e não num navegador)? Ajusta a barra de cima para a barra de título nova.
@@ -3163,6 +3164,7 @@ const EXTRAS = initExtras({
   PERS_TABS: TABS,
 });
 window.__extras = EXTRAS;
+window.__sala = initSala({ api, $, esc, ICON, toast, routes, view, player, audio, store });
 // arrastar a borda da barra lateral muda a largura dela
 {
   const g = document.createElement('div');

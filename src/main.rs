@@ -16,7 +16,9 @@ mod more;
 mod net;
 mod paravoce;
 mod playlists;
+mod sala;
 mod store;
+mod upnp;
 mod yt;
 
 use std::sync::Arc;
@@ -40,6 +42,7 @@ fn main() {
     let closing = st.clone();
     let lan = st.clone();
     let lan_covers = st.clone();
+    let da_sala = st.clone();
     let app = api::router(st);
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
@@ -53,6 +56,7 @@ fn main() {
                 if let Err(e) = mobile::start(lan, port()).await { eprintln!("{e}"); }
             }
             tokio::spawn(atualizar::watch(upd));
+            tokio::spawn(sala::caminho_proprio(da_sala));
             let covers = lan_covers;
             tokio::spawn(async move {
                 // espera a abertura terminar: guardar capas não tem pressa
@@ -92,6 +96,7 @@ fn main() {
         })
         .on_window_event(move |w, e| {
             if w.label() == "main" && matches!(e, tauri::WindowEvent::Destroyed) {
+                sala::ao_fechar();
                 atualizar::on_close(&closing);
                 w.app_handle().exit(0); // a janela de login não segura o app aberto
             }

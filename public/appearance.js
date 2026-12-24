@@ -108,7 +108,7 @@ export function applyTheme(patch) {
 
 /** Partes que dá para esconder: [chave, grupo, nome, seletor]. */
 export const PARTS = [
-  ['explorar', 'Menu', 'Explorar', '.nav-panel [data-nav=search]'], ['comunidade', 'Menu', 'Comunidade', '.nav-panel [data-nav=comunidade]'],
+  ['explorar', 'Menu', 'Explorar', '.nav-panel [data-nav=search]'], ['comunidade', 'Menu', 'Comunidade', '.nav-panel [data-nav=comunidade]'], ['junto', 'Menu', 'Ouvir junto', '.nav-panel [data-nav=junto]'],
   ['radios', 'Menu', 'Rádios', '.nav-panel [data-nav=radios]'], ['replay', 'Menu', 'Replay', '.nav-panel [data-nav=stats]'], ['novidades', 'Menu', 'Novidades', '.nav-panel [data-nav=novidades]'],
   ['setas', 'Menu', 'Setas de voltar e avançar', '.tb-left > *'],
   ['qualidade', 'Player', 'Qualidade do áudio', '#quality, #fp-quality'], ['timer', 'Player', 'Timer para dormir', '#btn-sleep'], ['eq', 'Player', 'Equalizador', '#btn-fx'],

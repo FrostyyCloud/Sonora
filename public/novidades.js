@@ -1,9 +1,10 @@
 // Sonora — aba Novidades: o que mudou em cada versão, com botão para experimentar.
 import { LYRIC_STYLES } from './lyric-styles.js';
 
-const VERSION = '5.9';
+const VERSION = '5.10';
 const NEW = [
-  ['Música inteira', 'O som direto em Opus vem primeiro. Se o YouTube recusar, a música toca inteira pelo player oficial dele, no canto da tela. O AAC cortado em 1 minuto acabou.', '', ''],
+  ['Ouvir junto', 'Crie uma sala e mande o convite: seus amigos ouvem a mesma música que você, no mesmo segundo. Seu PC segura a ligação, e nada passa por outro servidor.', 'Criar uma sala', '#/junto'],
+  ['Música inteira', 'O som direto em Opus vem primeiro. Se o YouTube recusar, a música toca inteira pelo player oficial dele, em um lugar só dele na barra lateral. O AAC cortado em 1 minuto acabou.', '', ''],
   ['Mixes do seu histórico', 'O Início agora monta listas com o que você já ouviu: a da hora do dia, as que você mais repetiu, as que você largou, descobertas e favoritas esquecidas. Funciona sem internet.', 'Ver no Início', '#/home'],
   ['Muito mais para personalizar', 'Seu próprio degradê, tom de cor nos painéis, cor tirada da sua imagem, qualquer fonte do PC, menu na direita, barra de tempo no topo, cor da letra, tema de dia e de noite, 6 temas novos e visual surpresa. Errou? Desfazer.', 'Personalizar', '#/personalizar'],
   ['Caixa de comandos', 'Aperte Ctrl + K em qualquer tela. Digite uma música, uma playlist, uma tela ou uma ação e aperte Enter.', '', ''],

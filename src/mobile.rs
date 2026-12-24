@@ -88,7 +88,7 @@ fn allowed(method: &Method, path: &str) -> bool {
         return true;
     }
     let under = |p: &str| path == p || path.starts_with(&format!("{p}/"));
-    if under("/api/mobile") || under("/api/backup") || under("/api/open-url") || path.starts_with("/api/account/") {
+    if under("/api/mobile") || under("/api/sala") || under("/api/backup") || under("/api/open-url") || path.starts_with("/api/account/") {
         return false;
     }
     if method == Method::GET || method == Method::HEAD {

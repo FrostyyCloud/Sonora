@@ -80,7 +80,7 @@ export function initExtras({ api, $, esc, ICON, toast, routes, view, player, aud
   // =====================================================================
   const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const go = (h) => () => { location.hash = h; };
-  const pages = [['Início', 'home', 'home'], ['Explorar', 'search', 'compass'], ['Rádios', 'radios', 'radio'], ['Replay', 'stats', 'chart'], ['Sua biblioteca', 'library', 'music'], ['Favoritas', 'favorites', 'starFill'], ['Baixadas', 'downloads', 'dl'], ['Comunidade', 'comunidade', 'user'], ['Personalizar', 'personalizar', 'palette'], ['Novidades', 'novidades', 'spark']];
+  const pages = [['Início', 'home', 'home'], ['Explorar', 'search', 'compass'], ['Rádios', 'radios', 'radio'], ['Replay', 'stats', 'chart'], ['Sua biblioteca', 'library', 'music'], ['Favoritas', 'favorites', 'starFill'], ['Baixadas', 'downloads', 'dl'], ['Comunidade', 'comunidade', 'user'], ['Ouvir junto', 'junto', 'user'], ['Personalizar', 'personalizar', 'palette'], ['Novidades', 'novidades', 'spark']];
   const commands = () => [
     ['Tocar ou pausar', 'play', 'Espaço', () => player.toggle()],
     ['Próxima música', 'play2', 'Ctrl →', () => player.next()],

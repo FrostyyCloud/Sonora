@@ -1,4 +1,8 @@
-﻿Versão 5.9.1
+﻿Versão 5.10
+- Ouvir junto: crie uma sala, mande o convite e ouça a mesma música que seus amigos, no mesmo segundo. Seu PC é o servidor
+- O vídeo do YouTube saiu de cima das coisas: agora fica na barra lateral, como capa
+
+Versão 5.9.1
 - Quadro do YouTube menor e sem a barra de texto
 
 Versão 5.9

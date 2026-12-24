@@ -423,4 +423,23 @@ body[data-lycase="maiuscula"] .ly-stage { text-transform: uppercase; }
 #yt-oficial button { position: absolute; right: 0; bottom: 100%; width: 34px; height: 30px; font-size: 15px; color: #fff; opacity: 0; transition: opacity .15s; text-shadow: 0 1px 4px #000; }
 #yt-oficial:hover button, #yt-oficial button:focus-visible { opacity: 1; }
 body.oficial-capa #fp-art { visibility: hidden; } body.oficial-capa #yt-oficial button { display: none; }
-body.oficial .view { padding-bottom: 240px; } body.oficial .rpanel .panel-body { padding-bottom: 220px; }
+body.oficial:not(.oficial-lado) .view { padding-bottom: 240px; } body.oficial:not(.oficial-lado) .rpanel .panel-body { padding-bottom: 220px; }
+/* na barra lateral o vídeo tem o lugar dele. Com pouca altura, o menu vira ícones e a biblioteca continua cabendo */
+#yo-lugar { display: none; flex: none; } body.oficial-lado #yo-lugar { display: block; } body.oficial-lado #yt-oficial button { display: none; }
+body.oficial-lado #yt-oficial iframe { box-shadow: none; }
+body.oficial-apertado .nav-panel nav { display: grid; grid-template-columns: repeat(4, 1fr); } body.oficial-apertado .nav-panel nav a { justify-content: center; padding: 9px 0; position: relative; }
+body.oficial-apertado .nav-panel nav a span { display: none; } body.oficial-apertado .nav-panel nav a :is(.new-dot, .junto-n) { position: absolute; top: 2px; right: 2px; margin: 0; }
+
+/* ouvir junto */
+.junto { max-width: 1040px; } .junto > .muted { max-width: 68ch; }
+.junto-n { margin-left: auto; min-width: 22px; padding: 2px 7px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff); font-size: 12px; text-align: center; }
+.ju-duas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 18px; margin: 22px 0; }
+.ju-caixa { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 22px; border-radius: calc(var(--r) + 10px); background: var(--surf-hover); }
+.ju-caixa h2, .ju-caixa p { margin: 0; } .ju-caixa .sw-row { width: 100%; } .ju-nota { font-size: 13px; }
+.ju-caixa textarea, .ju-caixa code { width: 100%; box-sizing: border-box; padding: 14px; border-radius: var(--r); border: 1px solid var(--line); background: rgb(0 0 0 / .28); color: var(--text); font: 14px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; resize: none; user-select: all; }
+.ju-caixa textarea { user-select: text; } .ju-erro { color: #ff9f8a; margin: 0; } .ju-erro:empty { display: none; }
+.ju-agora { display: flex; align-items: center; gap: 18px; min-height: 84px; } .ju-agora img { width: 84px; height: 84px; object-fit: cover; border-radius: calc(var(--r) + 2px); }
+.ju-agora div { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .ju-agora b { font-size: 21px; } .ju-agora span { color: var(--muted); } .ju-agora em { font-style: normal; font-weight: 600; }
+.ju-gente { list-style: none; margin: 0; padding: 0; width: 100%; } .ju-gente li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.ju-gente i { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--on-accent, #fff); font-style: normal; font-weight: 700; flex: none; }
+.ju-gente span { margin-left: auto; color: var(--muted); font-size: 13.5px; }

@@ -626,6 +626,9 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
     }
     StatusCode::BAD_GATEWAY.into_response()
 }
+pub fn capa_conhecida(u: &str) -> bool {
+    u.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|h| IMG_HOSTS.iter().any(|d| h == *d || h.ends_with(&format!(".{d}"))))
+}
 const IMG_HOSTS: [&str; 5] = ["googleusercontent.com", "ytimg.com", "ggpht.com", "scdn.co", "spotifycdn.com"];
 /// Bytes de uma capa: da internet (e guarda) ou da cópia no disco. Endereços do próprio app também valem.
 pub async fn image_bytes(st: &State, u: &str) -> Option<Vec<u8>> {
@@ -762,6 +765,7 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/source/{id}", get(yt_source))
         .route("/api/stream/{id}", get(yt_stream))
         .route("/api/img", get(yt_img))
+        .merge(crate::sala::rotas())
         .route("/api/mobile", get(mobile::get).post(mobile::set))
         .route("/api/radios", get(more::radios_list))
         .route("/api/radios/custom", post(more::radio_custom))
