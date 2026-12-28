@@ -31,14 +31,30 @@ if ($m.sha256 -ne (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()) { throw 
 "pronto para publicar: Sonora $ver em $repo ($([math]::Round($m.size / 1MB)) MB)"
 if ($SoConferir) { return }
 
-$tags = gh release list --repo $repo --limit 100 --json tagName --jq ".[].tagName"
+$lista = gh release list --repo $repo --limit 100 --json tagName,isDraft
 if ($LASTEXITCODE) { throw 'Não consegui falar com o GitHub.' }
-if ($tags -contains "v$ver") { throw "A versão $ver já foi publicada. Aumente a versão no Cargo.toml." }
+$essa = @($lista | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.tagName -eq "v$ver" })
+if ($essa | Where-Object { -not $_.isDraft }) { throw "A versão $ver já foi publicada. Aumente a versão no Cargo.toml." }
 git -C $proj push origin HEAD:main
 if ($LASTEXITCODE) { throw 'O código não subiu. Nada foi publicado.' }
 # sobe como rascunho e só publica com os dois arquivos lá: ninguém vê uma versão pela metade
-gh release create "v$ver" $exe $man --repo $repo --title "Sonora $ver" --notes-file "$proj\installer\novidades.txt" --draft
-if ($LASTEXITCODE) { throw 'O GitHub não aceitou os arquivos.' }
+$sobre = '--repo', $repo, '--title', "Sonora $ver", '--notes-file', "$proj\installer\novidades.txt", '--target', (git -C $proj rev-parse HEAD)
+if ($essa.Count) { gh release edit "v$ver" @sobre } else { gh release create "v$ver" @sobre --draft }
+if ($LASTEXITCODE) { throw 'O GitHub não aceitou o rascunho.' }
+# o instalador é grande: se a internet falhar no meio, tenta de novo
+foreach ($f in $exe, $man) {
+  foreach ($vez in 1..3) {
+    gh release upload "v$ver" $f --repo $repo --clobber
+    if (-not $LASTEXITCODE) { break }
+    "$(Split-Path -Leaf $f): a tentativa $vez não subiu"
+    Start-Sleep 5
+  }
+}
+$la = (gh release view "v$ver" --repo $repo --json assets | ConvertFrom-Json).assets
+foreach ($f in $exe, $man) {
+  $n = Split-Path -Leaf $f
+  if (($la | Where-Object { $_.name -eq $n }).size -ne (Get-Item $f).Length) { throw "$n não chegou inteiro no GitHub. O rascunho ficou lá: rode de novo com -SemBuild que ele continua." }
+}
 gh release edit "v$ver" --repo $repo --draft=false --latest
 if ($LASTEXITCODE) { throw 'Os arquivos subiram, mas a versão ficou como rascunho.' }
 "publicado: https://github.com/$repo/releases/tag/v$ver"

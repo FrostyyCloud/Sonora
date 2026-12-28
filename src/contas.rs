@@ -4,8 +4,8 @@ use crate::playlists::{link, page_state, playlists_in};
 use crate::store::{now_ms, read_json, s, write_json, State};
 use axum::{extract::{Path as P, State as St}, Json};
 use serde_json::{json, Value};
-use std::{collections::HashSet, sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex, OnceLock}, time::Duration};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use std::{collections::HashSet, path::PathBuf, sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex, OnceLock}, time::{Duration, Instant}};
+use tauri::{webview::PageLoadEvent, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub static APP: OnceLock<AppHandle> = OnceLock::new();
 type S = St<Arc<State>>;
@@ -13,6 +13,8 @@ type S = St<Arc<State>>;
 // ======================= YouTube Music =======================
 const WINDOW: &str = "login-youtube";
 const LOGIN: &str = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
+const SITE: &str = "https://music.youtube.com/";
+const QUIETA: &str = "https://www.youtube.com/robots.txt";
 static LOGIN_STATE: Mutex<Option<Value>> = Mutex::new(None);
 static TURN: AtomicU64 = AtomicU64::new(0);
 fn login_state(turn: u64, v: Value) {
@@ -26,7 +28,74 @@ fn cookie_header(list: &[(String, String)]) -> Option<String> {
         .then(|| list.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; "))
 }
 
-/// Abre a página de login do Google numa janela à parte. A senha fica só entre a pessoa e o Google.
+/// O login que está na janela agora, se já chegou inteiro.
+async fn na_janela(w: &WebviewWindow) -> Option<String> {
+    let w = w.clone();
+    let l = tokio::task::spawn_blocking(move || w.cookies_for_url(site(SITE))).await.ok()?.ok()?;
+    cookie_header(&l.iter().map(|c| (c.name().to_string(), c.value().to_string())).collect::<Vec<_>>())
+}
+/// Na versão de teste, o site do login pode ser um de mentira, neste PC.
+fn site(x: &str) -> tauri::Url {
+    let u: tauri::Url = x.parse().unwrap();
+    #[cfg(debug_assertions)]
+    if let Ok(b) = std::env::var("SONORA_TESTE_LOGIN") { return format!("{b}{}", u.path()).parse().unwrap(); }
+    u
+}
+/// O navegador da conta: um perfil só do Sonora, onde a pessoa entra uma vez e fica conectada, como em qualquer navegador.
+/// Quando o YouTube encerra o login em uso, é daqui que sai um novo. Sair da conta apaga tudo.
+fn perfil() -> PathBuf { crate::motor_versao::raiz().with_file_name("navegador-conta") }
+/// Sem login guardado, não sobra perfil: vale para quem saiu da conta ou fechou a janela no meio.
+pub fn iniciar() {
+    if !perfil().with_file_name("youtube-login.bin").exists() { let _ = std::fs::remove_dir_all(perfil()); }
+}
+/// Saiu da conta. O navegador leva um instante para soltar os arquivos; o que sobrar sai na próxima abertura.
+pub fn esquece() {
+    if let Some(app) = APP.get() { for n in [WINDOW, ESCONDIDA] { if let Some(w) = app.get_webview_window(n) { let _ = w.close(); } } }
+    tokio::spawn(async { for _ in 0..40 { if std::fs::remove_dir_all(perfil()).is_ok() || !perfil().exists() { return; } tokio::time::sleep(Duration::from_millis(250)).await; } });
+}
+
+/// Abre a página de login do Google. `zera`: começa sem conta nenhuma. Senão, sai só o login do YouTube, que já não vale, e o do Google fica.
+async fn abre(app: &AppHandle, nome: &str, a_vista: bool, zera: bool) -> Result<(WebviewWindow, Arc<AtomicBool>), String> {
+    let quieta = Arc::new(AtomicBool::new(false));
+    let chegou = quieta.clone();
+    let w = WebviewWindowBuilder::new(app, nome, WebviewUrl::External("about:blank".parse().unwrap()));
+    let (x, y) = crate::canto(app);
+    let w = if !a_vista { w.visible(false).focused(false).skip_taskbar(true) } else if crate::quieto() { w.position(x, y).focused(false).skip_taskbar(true) } else { w.center() };
+    let w = w
+        .title("Entrar no YouTube Music")
+        .inner_size(520.0, 720.0)
+        .data_directory(perfil())
+        .on_navigation(|u| u.scheme() == "https" || u.as_str() == "about:blank" || (cfg!(debug_assertions) && u.host_str() == Some("127.0.0.1")))
+        .on_page_load(move |_, p| if p.event() == PageLoadEvent::Finished && p.url().path() == "/robots.txt" { chegou.store(true, Ordering::SeqCst) })
+        .build()
+        .map_err(|e| format!("Não abriu a janela de login: {e}"))?;
+    let v = w.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        if zera { let _ = v.clear_all_browsing_data(); }
+        for u in [SITE, QUIETA] { for c in v.cookies_for_url(site(u)).unwrap_or_default() { let _ = v.delete_cookie(c); } }
+    }).await;
+    // o login velho tem que ter saído: senão ele seria lido como se fosse o novo
+    for _ in 0..15 { if na_janela(&w).await.is_none() { break; } tokio::time::sleep(Duration::from_millis(200)).await; }
+    if na_janela(&w).await.is_some() { let _ = w.close(); return Err("Não deu para limpar o login antigo. Tente de novo.".into()); }
+    let _ = w.navigate(site(LOGIN));
+    Ok((w, quieta))
+}
+/// O login chegou: copia ele e fecha a janela.
+async fn copia(w: &WebviewWindow, quieta: &AtomicBool, mut cookie: String, como: &str) -> String {
+    let _ = w.hide(); // a parte da pessoa acabou
+    // Com uma página do YouTube aberta, ele troca o login de tempos em tempos, e o copiado antes logo deixa de valer.
+    // Por isso a janela vai para uma página sem programa nenhum e só aí o login é lido. É a receita do yt-dlp.
+    let _ = w.navigate(site(QUIETA));
+    for _ in 0..40 { if quieta.load(Ordering::SeqCst) { break; } tokio::time::sleep(Duration::from_millis(200)).await; }
+    tokio::time::sleep(Duration::from_millis(700)).await; // uma troca que já estava a caminho ainda entra
+    if let Some(c) = na_janela(w).await { cookie = c; }
+    let _ = w.close();
+    let tem = |n: &str| if cookie.contains(n) { "com" } else { "sem" };
+    crate::diz!("login novo {como}: {} pedaços, {} o que gira, página quieta {}", cookie.split("; ").count(), tem("__Secure-1PSIDTS="), if quieta.load(Ordering::SeqCst) { "abriu" } else { "não abriu" });
+    cookie
+}
+
+/// A janela para a pessoa entrar. A senha fica só entre ela e o Google.
 pub async fn youtube_open() -> R {
     let app = APP.get().ok_or_else(|| ApiErr("A janela de login só abre no app do PC.".into()))?;
     if let Some(w) = app.get_webview_window(WINDOW) {
@@ -34,29 +103,20 @@ pub async fn youtube_open() -> R {
         return Ok(Json(json!({ "ok": true })));
     }
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
-    // janela anônima: nada fica guardado no navegador, só o login cifrado pelo Windows
-    let w = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(LOGIN.parse().unwrap()))
-        .title("Entrar no YouTube Music")
-        .inner_size(520.0, 720.0)
-        .center()
-        .incognito(true)
-        .on_navigation(|u| u.scheme() == "https" || u.as_str() == "about:blank")
-        .build()
-        .map_err(|e| ApiErr(format!("Não abriu a janela de login: {e}")))?;
+    // com um login que ainda vale, quem abre a janela quer outra conta
+    let zera = crate::motor::com_conta().await && !crate::motor::login_caiu() && !crate::extra::login_recusado();
+    let (w, quieta) = abre(app, WINDOW, true, zera).await.map_err(ApiErr)?;
     login_state(turn, json!({ "state": "waiting" }));
     tokio::spawn(async move {
         let app = w.app_handle().clone();
-        for _ in 0..900 {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+        for _ in 0..3000 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
             if app.get_webview_window(WINDOW).is_none() { return login_state(turn, json!({ "state": "closed" })); }
-            let w2 = w.clone();
-            let list = tokio::task::spawn_blocking(move || w2.cookies_for_url("https://music.youtube.com/".parse().unwrap())).await;
-            let Ok(Ok(list)) = list else { continue };
-            let list: Vec<(String, String)> = list.iter().map(|c| (c.name().to_string(), c.value().to_string())).collect();
-            let Some(cookie) = cookie_header(&list) else { continue };
+            let Some(cookie) = na_janela(&w).await else { continue };
             login_state(turn, json!({ "state": "checking" }));
+            let cookie = copia(&w, &quieta, cookie, "pela janela").await;
             let r = crate::extra::use_cookie(&cookie).await;
-            let _ = w.close();
+            if r.is_ok() { *VOLTAS.lock().await = Voltas::nova(); }
             return login_state(turn, match r {
                 Ok(a) => json!({ "state": "ok", "account": a }),
                 Err(m) => json!({ "state": "error", "error": m }),
@@ -66,6 +126,55 @@ pub async fn youtube_open() -> R {
         login_state(turn, json!({ "state": "error", "error": "O tempo do login acabou. Tente de novo." }));
     });
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- o login volta sozinho ----------
+const ESCONDIDA: &str = "login-volta";
+const PRAZO: Duration = Duration::from_secs(15);
+const DESCANSO: Duration = Duration::from_secs(10 * 60);
+fn descanso() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(s) = std::env::var("SONORA_TESTE_DESCANSO").ok().and_then(|s| s.parse().ok()) { return Duration::from_secs(s); }
+    DESCANSO
+}
+const JANELA: Duration = Duration::from_secs(6 * 3600);
+const MAXIMO: usize = 6; // por janela de 6 h: se o YouTube encerra um atrás do outro, ele não quer, e o Sonora para
+/// As últimas voltas. Depois de uma que não deu (o Google pediu a senha), só a pessoa entrando.
+struct Voltas { quando: Vec<Instant>, parou: bool }
+static VOLTAS: tokio::sync::Mutex<Voltas> = tokio::sync::Mutex::const_new(Voltas::nova());
+impl Voltas {
+    const fn nova() -> Voltas { Voltas { quando: Vec::new(), parou: false } }
+    fn pode(&mut self, agora: Instant) -> bool {
+        self.quando.retain(|t| agora.duration_since(*t) < JANELA);
+        !self.parou && self.quando.len() < MAXIMO && self.quando.last().is_none_or(|t| agora.duration_since(*t) >= descanso())
+    }
+}
+/// O YouTube encerrou o login em uso. Se a pessoa continua conectada no navegador da conta, pega um novo ali, sem mostrar nada
+/// e sem senha: é a mesma página de entrar, que passa direto. Verdadeiro quando o login voltou a valer.
+pub async fn volta_sozinho() -> bool {
+    let mut v = VOLTAS.lock().await; // duas músicas esperando: uma abre, a outra aproveita
+    if !crate::motor::login_caiu() && !crate::extra::login_recusado() { return true; }
+    let Some(app) = APP.get().filter(|_| perfil().is_dir()) else { return false };
+    if app.get_webview_window(WINDOW).is_some() || !v.pode(Instant::now()) { return false; } // a pessoa já está entrando, ou é cedo demais
+    let t = Instant::now();
+    v.quando.push(t);
+    let (w, quieta) = match abre(app, ESCONDIDA, false, false).await { Ok(x) => x, Err(m) => { crate::diz!("login não voltou: {m}"); return false } };
+    while t.elapsed() < PRAZO {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if app.get_webview_window(ESCONDIDA).is_none() { return false; } // saiu da conta no meio
+        let Some(cookie) = na_janela(&w).await else { continue };
+        let cookie = copia(&w, &quieta, cookie, "sozinho").await;
+        let r = crate::extra::renova_cookie(&cookie).await;
+        crate::diz!("login {} em {:.1} s", if r.is_ok() { "voltou sozinho" } else { "novo não foi aceito" }, t.elapsed().as_secs_f64());
+        v.parou = r.is_err();
+        return r.is_ok();
+    }
+    // sem internet a página de entrar nem abre: isso não conta como recusa
+    let abriu = w.url().is_ok_and(|u| u.host_str().is_some());
+    let _ = w.close();
+    v.parou = abriu;
+    crate::diz!("login não voltou: {}", if abriu { "o Google pede para entrar de novo" } else { "sem resposta" });
+    false
 }
 pub async fn youtube_status() -> R {
     Ok(Json(LOGIN_STATE.lock().unwrap().clone().unwrap_or(json!({ "state": "idle" }))))
@@ -163,6 +272,18 @@ pub async fn spotify_remove(St(st): S, P(id): P<String>) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn login_volta_com_limite() {
+        let (mut v, t) = (Voltas::nova(), Instant::now());
+        assert!(v.pode(t), "a primeira vez pode");
+        v.quando.push(t);
+        assert!(!v.pode(t + Duration::from_secs(60)), "não insiste em seguida");
+        for i in 1..6 { let h = t + DESCANSO * i; assert!(v.pode(h)); v.quando.push(h); }
+        assert!(!v.pode(t + DESCANSO * 7), "seis em 6 h é o teto");
+        assert!(v.pode(t + JANELA + Duration::from_secs(1)), "e depois volta a poder");
+        v.parou = true;
+        assert!(!v.pode(t + JANELA * 3), "o Google pediu a senha: só a pessoa");
+    }
     #[test]
     fn so_aceita_login_completo() {
         let c = |l: &[(&str, &str)]| cookie_header(&l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>());

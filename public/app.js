@@ -7,7 +7,6 @@ import { mountLyrics, LYRIC_STYLES, LYRIC_FONTS, lyricStyle, lyricFont } from '.
 import { TABS, initPersonalizar } from './personalizar.js';
 import { initContas } from './contas.js';
 import { initBiblioteca, libGroups, sizeText } from './biblioteca.js';
-import { initOficial } from './oficial.js';
 import { initNovidades } from './novidades.js';
 import { initSala } from './sala.js';
 import { initBuscaPlaylists } from './busca-playlists.js';
@@ -17,7 +16,6 @@ const IN_SHELL = !!window.sonoraShell?.isShell;
 if (IN_SHELL) document.body.classList.add('shell');
 const view = $('#view');
 const audio = $('#audio');
-initOficial(audio);
 
 // ---------- utilidades ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,7 +52,7 @@ async function api(path, opts = {}) {
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data?.error || `Erro ${res.status}`), { motivo: data?.motivo });
   return data;
 }
 
@@ -289,7 +287,9 @@ async function route() {
   view.scrollTop = 0;
   closeFull();
   const fn = routes[name] || renderHome;
-  try { await fn(arg, params); view.firstElementChild?.classList.add('fade-in'); } catch (e) { showError(e); }
+  try { await fn(arg, params); view.firstElementChild?.classList.add('fade-in'); } catch (e) { return showError(e); }
+  palpite(lists.get(view.querySelector('[data-playall]')?.dataset.playall)?.tracks[0]); // abriu uma lista: a primeira já vai sendo buscada
+  naTela();
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('online', () => route());
@@ -425,6 +425,8 @@ async function renderSearch(_, params) {
   }
   if (!data.sections.length) html += '<div class="empty">Nada encontrado.</div>';
   view.innerHTML = html + '</div>';
+  palpite(...data.sections.flatMap((s) => [s.top, ...s.items]).filter((i) => i?.kind === 'song').slice(0, 2));
+  naTela();
   if (type === 'all') PLS.extra(view.firstElementChild, q);
 }
 
@@ -890,7 +892,7 @@ async function renderSettings(_, params) {
       ${IN_SHELL ? sw('gameMode', 'Modo jogo', 'Quando o Sonora não está em foco (por exemplo atrás de um jogo), ele quase para de desenhar a tela, para não roubar FPS. A música continua tocando.', cfg.gameMode !== false) + sw('closeToTray', 'Fechar a janela continua tocando', 'O Sonora vai para a bandeja do sistema (perto do relógio) em vez de sair', cfg.closeToTray) : ''}</div>
     <div class="setting"><h3>Som</h3><p>Equalizador, velocidade, crossfade, pular silêncio e timer para dormir ficam nos botões do player.</p>
       <div class="inline"><button class="btn" id="open-fx">${ICON.sliders} Abrir equalizador e efeitos</button></div></div>
-    <div class="setting"><h3>Qualidade do áudio</h3><p>O Sonora sempre pega o melhor arquivo que existe: Opus de até 160 kbps, ou 256 kbps se sua conta tem YouTube Premium e entrou pela janela de login. Músicas do Spotify tocam nessa mesma qualidade. Com o equalizador desligado, o som passa sem nenhum filtro.</p><a class="btn" href="#/settings?c=conta">Conectar conta</a></div>`;
+    <div class="setting"><h3>Qualidade do áudio</h3><p>As músicas vêm inteiras e sem anúncio. Quando o YouTube pede login, o Sonora busca o som pela sua conta. Ele pega o melhor arquivo que a conta libera: Opus de até 160 kbps, ou até 256 kbps com YouTube Premium. As duas próximas da fila já ficam prontas no PC. Músicas do Spotify tocam nessa mesma qualidade. Com o equalizador desligado, o som passa sem nenhum filtro.</p><a class="btn" href="#/settings?c=conta">Conectar conta</a></div>`;
   }
 
 
@@ -1003,7 +1005,7 @@ function creditsHTML() {
       <div class="credit-card claude"><div class="cr-img spark">${ICON.spark}</div><div><b>Claude</b><span>Programação e design do app, a pedido da equipe</span><em>IA da Anthropic</em></div></div>
       ${people.map(([img, name, role, kind]) => `<div class="credit-card"><div class="cr-img ${kind}"><img src="${img}" alt="${esc(name)}"></div><div><b>${esc(name)}</b><span>${esc(role)}</span></div></div>`).join('')}
     </div>
-    <div class="setting"><h3>Agradecimentos</h3><p style="margin:0;font-size:13px">Inspirações de visual: Spotify e BitChord. Tecnologias abertas: <a class="link" href="https://github.com/LuanRT/YouTube.js" target="_blank">youtubei.js</a>, letras do <a class="link" href="https://lrclib.net" target="_blank">LRCLIB</a>, ffmpeg e a fonte Inter. O Sonora é um cliente não oficial e não tem ligação com o Google, o YouTube, o Spotify ou o BitChord.</p></div>`;
+    <div class="setting"><h3>Agradecimentos</h3><p style="margin:0;font-size:13px">Inspirações de visual: Spotify e BitChord. Tecnologias abertas: <a class="link" href="https://github.com/LuanRT/YouTube.js" target="_blank">youtubei.js</a>, <a class="link" href="https://github.com/yt-dlp/yt-dlp" target="_blank">yt-dlp</a>, letras do <a class="link" href="https://lrclib.net" target="_blank">LRCLIB</a>, ffmpeg e a fonte Inter. O Sonora é um cliente não oficial e não tem ligação com o Google, o YouTube, o Spotify ou o BitChord.</p></div>`;
 }
 
 function wireSettingsExtra(cat, cfg) {
@@ -1370,7 +1372,12 @@ const player = {
   loadingRadio: false,
   shuffle: store.get('shuffle', false), // modo aleatório: fica ligado até a pessoa desligar
   base: null, // a lista na ordem original, para quando o aleatório desliga
-  get current() { return this.queue[this.index] || null; },
+  noAr: null,   // a música que está no <audio>
+  espera: null, // { t, segue, falhou }: o som da próxima está sendo buscado, e a anterior segue tocando
+  vez: 0,       // cada troca de música ganha um número: só a mais nova vale
+  get daFila() { return this.queue[this.index] || null; },
+  /** A música que se ouve. Enquanto o som da próxima não chega, ainda é a anterior. */
+  get current() { return this.espera ? this.noAr : this.daFila; },
 
   playList(tracks, start = 0, { shuffle, radio = false, context = '', closed = false } = {}) {
     // sem internet só entram as que estão no PC
@@ -1384,7 +1391,11 @@ const player = {
     if (shuffle !== undefined) this.setShuffle(shuffle);
     const mix = this.shuffle && !radio && q.length > 2;
     this.base = mix ? q.slice() : null;
-    if (mix && start == null) return mixOrder(q).then((all) => this.begin(all, 0, { radio, context, closed }));
+    if (mix && start == null) return mixOrder(q).then((all) => {
+      const i = all.slice(0, 6).findIndex((t) => pronta(t.id)); // no aleatório qualquer uma pode abrir: abre a que toca na hora
+      if (i > 0) all.unshift(...all.splice(i, 1));
+      this.begin(all, 0, { radio, context, closed });
+    });
     this.begin(q, start || 0, { radio, context, closed });
     if (mix) this.mixAround();
   },
@@ -1399,10 +1410,10 @@ const player = {
   },
 
   async extendRadio() {
-    if (this.loadingRadio || !this.current || this.closed) return; // lista fechada: só as músicas dela
+    if (this.loadingRadio || !this.daFila || this.closed) return; // lista fechada: só as músicas dela
     this.loadingRadio = true;
     try {
-      const seed = this.queue[this.queue.length - 1]?.id || this.current.id;
+      const seed = this.queue[this.queue.length - 1]?.id || this.daFila.id;
       const more = await api('/upnext/' + seed);
       const have = new Set(this.queue.map((t) => t.id));
       this.queue.push(...more.filter((t) => !have.has(t.id)));
@@ -1418,12 +1429,57 @@ const player = {
     toast('Vai tocar em seguida');
   },
 
-  async load(autoplay, startAt = 0) {
-    const t = this.current;
+  /** Troca de música. Se o som da nova ainda não está pronto, a de agora segue tocando até ele chegar.
+      `segue`: ninguém escolheu esta música, foi a fila que chegou nela. */
+  async load(autoplay, startAt = 0, segue = false) {
+    const t = this.daFila;
+    if (!t) return;
+    const soando = this.noAr && !audio.paused && !audio.error;
+    if (!autoplay || !soando || this.noAr.id === t.id || pronta(t.id)) return this.poe(autoplay, startAt, segue);
+    const seguido = !!this.espera && !this.espera.falhou;
+    const vez = ++this.vez;
+    this.busca?.abort();
+    const { signal } = this.busca = new AbortController();
+    this.espera = { t, segue };
+    buscando(t);
+    renderQueues();
+    this.save();
+    try {
+      if (seguido) await dorme(350); // vários cliques seguidos: só o último vira pedido
+      if (vez !== this.vez) return;
+      const de = Date.now();
+      await api('/preparar/' + t.id, { method: 'POST', signal });
+      const s = (Date.now() - de) / 1000;
+      if (s > 1) store.set('esperaSom', store.get('esperaSom', 7) * 0.7 + s * 0.3);
+    } catch (e) {
+      if (vez !== this.vez) return;
+      buscando(null);
+      this.espera.falhou = true;
+      return semSom(t, 0, e.motivo);
+    }
+    if (vez !== this.vez) return;
+    // a pessoa pausou enquanto esperava? a nova chega em pausa
+    this.poe(!audio.paused || audio.ended || !!audio.error, startAt, segue);
+  },
+  /** Desiste da que estava sendo buscada. */
+  larga() {
+    this.vez++;
+    this.busca?.abort();
+    this.busca = this.espera = null;
+    buscando(null);
+  },
+  /** Põe a música no ar, agora. */
+  poe(autoplay, startAt = 0, segue = false) {
+    this.larga();
+    const t = this.noAr = this.daFila, vez = this.vez;
     if (!t) return;
     $('#play').classList.toggle('buffering', !!autoplay);
     this.startAt = startAt;
+    this.segue = segue;
     this.gain = 1; this.applyVolume(); // o ajuste de volume é de cada música
+    // ao abrir o app, a última música só é buscada depois que a tela ficou pronta (ou no play)
+    audio.preload = autoplay || onPc(t.id) ? 'auto' : 'none';
+    if (audio.preload === 'none') setTimeout(() => { if (vez === this.vez) audio.preload = 'auto'; }, 4000);
     audio.src = '/api/stream/' + encodeURIComponent(t.id);
     if (startAt) audio.currentTime = startAt;
     this.updateNowPlaying();
@@ -1431,21 +1487,34 @@ const player = {
     this.save();
     $('#quality').hidden = true;
     $('#fp-quality').textContent = '';
-    api('/source/' + t.id).then((s) => {
-      if (this.current?.id !== t.id) return;
-      const label = s.local ? `${s.codec} · no PC` : `${s.codec} ${s.bitrate} kbps`;
-      const cls = 'quality ' + (s.local ? 'local' : s.bitrate >= 200 ? 'hi' : '');
-      Object.assign($('#quality'), { hidden: false, className: cls, textContent: label });
-      Object.assign($('#fp-quality'), { className: 'quality', textContent: label });
-      this.gain = s.loudnessDb > 0 ? Math.pow(10, -s.loudnessDb / 20) : 1;
-      this.applyVolume();
-    }).catch(() => {});
-    const nx = this.queue[this.index + 1];
-    if (nx) setTimeout(() => { if (this.current?.id === t.id && !audio.paused) api('/source/' + nx.id).catch(() => {}); }, 4000);
     refreshSaved();
     if (this.queue.length - this.index < 4 && this.radioSeed) this.extendRadio();
     loadLyrics(t);
     renderQueues();
+  },
+  /** O som chegou: mostra a qualidade e acerta o volume desta música. */
+  async qualidade() {
+    const t = this.noAr;
+    const s = t && await api('/source/' + t.id).catch(() => null);
+    if (!s || this.noAr !== t) return;
+    prontas.set(t.id, Date.now());
+    const label = s.local ? `${s.codec} · no PC` : `${s.codec} ${s.bitrate} kbps`;
+    const cls = 'quality ' + (s.local ? 'local' : s.bitrate >= 200 ? 'hi' : '');
+    Object.assign($('#quality'), { hidden: false, className: cls, textContent: label });
+    Object.assign($('#fp-quality'), { className: 'quality', textContent: label });
+    this.gain = s.loudnessDb > 0 ? Math.pow(10, -s.loudnessDb / 20) : 1;
+    this.applyVolume();
+  },
+  /** As que vêm depois da de agora, sem as que o YouTube já disse que não existem. */
+  proximas(n = 2) {
+    if (this.repeat === 'one') return [];
+    const q = this.queue, out = [];
+    for (let k = 1; k < q.length && out.length < n; k++) {
+      const i = this.index + k, t = q[i] || (this.repeat === 'all' && !this.shuffle ? q[i - q.length] : null);
+      if (!t) break;
+      if (!naoTem.has(t.id)) out.push(t);
+    }
+    return out;
   },
 
   applyVolume() {
@@ -1477,7 +1546,7 @@ const player = {
 
   toggle() {
     if (!this.current) return;
-    if (audio.error && !audio.oficial) return this.load(true, audio.currentTime || this.startAt || 0); // a última música falhou ao abrir o app
+    if (audio.error) return this.load(true, parou()); // a música falhou: play busca o som de novo
     if (audio.paused) audio.play().catch(() => {}); else audio.pause();
   },
   next(auto = false) {
@@ -1487,22 +1556,27 @@ const player = {
     else if (this.repeat === 'all') {
       // deu a volta no aleatório: mistura de novo, com a que acabou de tocar por último
       if (this.shuffle && this.queue.length > 2) {
-        const q = this.queue, n = q.length, cur = this.current;
-        mixOrder(q.slice(0, -1), cur).then((all) => { if (this.queue !== q || q.length !== n || this.current !== cur) return; q.splice(0, n, ...all, cur); this.index = 0; this.load(true); });
+        const q = this.queue, n = q.length, cur = this.daFila;
+        mixOrder(q.slice(0, -1), cur).then((all) => { if (this.queue !== q || q.length !== n || this.daFila !== cur) return; q.splice(0, n, ...all, cur); this.index = 0; this.load(true, 0, true); });
         return;
       }
       this.index = 0;
     }
-    else { if (this.radioSeed) this.extendRadio().then(() => { if (this.index < this.queue.length - 1) { this.index++; this.load(true); } }); return; }
+    else { if (this.radioSeed) this.extendRadio().then(() => { if (this.index < this.queue.length - 1) { this.index++; this.load(true, 0, true); } }); return; }
     // sem internet, pula as que não estão no PC
     if (!navigator.onLine) {
       const i = this.queue.findIndex((t, k) => k >= this.index && onPc(t.id));
       if (i > 0) this.index = i;
     }
-    this.load(true);
+    // as que saíram do YouTube já são conhecidas (a busca das próximas descobre antes): passa por cima
+    const pulou = this.daFila;
+    while (naoTem.has(this.daFila.id) && this.index < this.queue.length - 1) this.index++;
+    if (this.daFila !== pulou) toast(`“${pulou.title}” não está mais no YouTube. Pulei.`);
+    this.load(true, 0, true);
   },
   prev() {
-    if (audio.currentTime > 3 || this.index === 0) { audio.currentTime = 0; return; }
+    if (this.espera && this.queue[this.index - 1] === this.noAr) { this.index--; this.larga(); renderQueues(); this.save(); return; } // desistiu da nova: fica na de agora
+    if ((audio.currentTime > 3 && !this.espera) || this.index === 0) { audio.currentTime = 0; return; }
     this.index--;
     this.load(true);
   },
@@ -1521,12 +1595,12 @@ const player = {
   },
   /** Mistura a lista inteira em volta da música de agora: as que vinham antes dela também entram. */
   async mixAround() {
-    const q = this.queue, n = q.length, cur = this.current;
+    const q = this.queue, n = q.length, cur = this.daFila;
     const rest = await mixOrder(q.filter((_, k) => k !== this.index), cur);
     if (this.queue !== q || q.length !== n || !this.shuffle) return; // a fila mudou enquanto misturava
-    const at = rest.indexOf(this.current); // trocou de música no meio: a de agora continua na frente
-    if (this.current !== cur && at >= 0) { rest.splice(at, 1); rest.push(cur); }
-    q.splice(0, n, this.current, ...rest);
+    const at = rest.indexOf(this.daFila); // trocou de música no meio: a de agora continua na frente
+    if (this.daFila !== cur && at >= 0) { rest.splice(at, 1); rest.push(cur); }
+    q.splice(0, n, this.daFila, ...rest);
     this.index = 0;
     renderQueues();
     this.save();
@@ -1539,9 +1613,9 @@ const player = {
       return;
     }
     toast('Aleatório desligado: volta à ordem da lista');
-    if (!this.base || !this.current) return;
+    if (!this.base || !this.daFila) return;
     // ordem original, sem as que saíram da fila e com as que entraram depois no fim
-    const cur = this.current, left = new Set(this.queue), was = new Set(this.base);
+    const cur = this.daFila, left = new Set(this.queue), was = new Set(this.base);
     this.queue.splice(0, this.queue.length, ...this.base.filter((t) => left.has(t)), ...this.queue.filter((t) => !was.has(t)));
     this.index = this.queue.indexOf(cur);
     this.base = null;
@@ -1599,57 +1673,221 @@ function setPlayIcons(playing) {
 }
 setPlayIcons(false);
 
-audio.addEventListener('playing', () => $('#play').classList.remove('buffering'));
-audio.addEventListener('waiting', () => $('#play').classList.add('buffering'));
+audio.addEventListener('playing', () => { $('#play').classList.remove('buffering'); if (!player.espera) buscando(null); });
+audio.addEventListener('waiting', () => { $('#play').classList.add('buffering'); if (!player.espera && player.noAr) buscando(player.noAr, tocou === player.vez); });
+audio.addEventListener('loadedmetadata', () => player.qualidade());
 audio.addEventListener('play', () => setPlayIcons(true));
 audio.addEventListener('pause', () => { setPlayIcons(false); $('#play').classList.remove('buffering'); player.save(); });
-audio.addEventListener('ended', () => player.next(true));
+audio.addEventListener('ended', () => {
+  if (player.espera && !player.espera.falhou) { $('#play').classList.add('buffering'); return; } // a próxima já está a caminho
+  player.next(true);
+});
+const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
+const prontas = new Map(); // músicas com o som já encontrado, e quando: tocam sem espera
+const naoTem = new Set();  // as que o YouTube disse que não existem
+const pronta = (id) => onPc(id) || Date.now() - (prontas.get(id) || 0) < 3 * 3600e3;
+/** Pílula acima do player: diz qual música está sendo buscada. Só aparece se demorar. */
+const pilula = Object.assign(document.createElement('div'), { id: 'buscando', hidden: true });
+pilula.setAttribute('role', 'status');
+document.body.append(pilula);
+function buscando(t, parou = false) {
+  clearTimeout(pilula.relogio);
+  document.querySelectorAll('.track.buscando').forEach((r) => r.classList.remove('buscando'));
+  if (!t) { pilula.hidden = true; document.body.classList.remove('tem-busca'); return; }
+  if (!parou) document.querySelectorAll(`.track[data-id="${CSS.escape(t.id)}"]`).forEach((r) => r.classList.add('buscando'));
+  pilula.relogio = setTimeout(() => {
+    pilula.innerHTML = `${parou ? '' : `<i class="anda" style="animation-duration:${store.get('esperaSom', 7)}s"></i>`}<i class="spinner"></i><span>${parou ? 'Esperando o som voltar' : `Buscando o som de “${esc(t.title)}”`}</span>`;
+    pilula.hidden = false;
+    document.body.classList.add('tem-busca');
+  }, parou ? 1500 : 400);
+}
+/** As próximas vão para o PC enquanto esta toca: quando a vez delas chega, não tem espera. */
+async function adiantar(lista = player.proximas()) {
+  if (audio.paused || !navigator.onLine || (player.espera && !player.espera.falhou)) return;
+  const ids = lista.map((t) => t.id).filter((id) => !onPc(id));
+  if (!ids.length) return;
+  const r = await api('/adiantar', { method: 'POST', body: { ids } }).catch(() => null);
+  for (const [id, e] of Object.entries(r?.estado || {})) {
+    if (e === 'pc') kept.add(id); else if (e === 'pronta') prontas.set(id, Date.now()); else if (e === 'naoexiste') naoTem.add(id);
+  }
+}
+setInterval(adiantar, 10000);
+let tocou = 0; // a última troca de música que chegou a fazer som
+audio.addEventListener('playing', () => { if (tocou !== player.vez) { tocou = player.vez; palpite(player.proximas(1)[0]); setTimeout(adiantar, 4000); naTela(); } });
+/** A música que você deve tocar já: o som dela começa a ser buscado antes do clique. O limite é com o src/palpite.rs. */
+function palpite(...ts) {
+  const ids = ts.filter((t) => t?.id && !pronta(t.id) && !naoTem.has(t.id)).map((t) => t.id);
+  if (ids.length && navigator.onLine) api('/palpite', { method: 'POST', body: { ids } }).catch(() => {});
+}
+/** As músicas à vista, e as logo abaixo, vão ficando prontas, de cima para baixo, enquanto você olha. Com outro programa na frente, não. */
+let olhada = 0;
+function naTela() {
+  clearTimeout(olhada);
+  olhada = setTimeout(() => {
+    if (!document.hasFocus() || !navigator.onLine) return;
+    const a = view.getBoundingClientRect(), ids = new Set();
+    for (const el of view.querySelectorAll('.track, [data-key], [data-play-key]')) {
+      const r = el.getBoundingClientRect(), y = r.top + r.height / 2, x = r.left + r.width / 2;
+      if (!r.height || y < a.top || y > a.bottom + a.height * 0.7 || x < a.left || x > a.right) continue;
+      const t = noPonto(el);
+      if (t?.id && !onPc(t.id) && !naoTem.has(t.id)) ids.add(t.id);
+      if (ids.size >= 8) break;
+    }
+    api('/palpite', { method: 'POST', body: { tela: [...ids] } }).catch(() => {});
+  }, 500);
+}
+view.addEventListener('scroll', naTela, { passive: true });
+setInterval(naTela, 15000);
+/** A música que um clique neste ponto tocaria. */
+function noPonto(el) {
+  const x = el.closest?.('button, .link, [data-key], .track, [data-qi]'), d = x?.dataset;
+  if (!x) return null;
+  if (d.playall) return lists.get(d.playall)?.tracks[0];
+  if (x.matches('#next, #fp-next')) return player.proximas(1)[0];
+  if (d.playKey || d.key) { const it = registry.get(d.playKey || d.key); return it?.kind === 'song' ? it : null; }
+  if (x.matches('.track')) return lists.get(x.closest('[data-list]')?.dataset.list)?.tracks[Number(d.index)];
+  return d.qi ? player.queue[Number(d.qi)] : null;
+}
+let sob = null; // a música que está sob o ponteiro
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const t = noPonto(e.target);
+  if (t?.id === sob?.id) return;
+  sob = t;
+  if (t) setTimeout(() => { if (sob === t) palpite(t); }, 150); // passar por cima não conta: só quando para
+});
+document.addEventListener('pointerdown', (e) => { if (!e.button) palpite(noPonto(e.target)); });
+window.addEventListener('focus', () => api('/palpite', { method: 'POST', body: { ids: [] } }).then(naTela, () => {})); // voltou para o Sonora: a busca já fica aberta
+// O som parou de chegar sem dar erro nenhum: depois de 15 s, pede de novo do mesmo ponto.
+let preso = { t: 0, n: 0 };
+setInterval(() => {
+  const c = audio.currentTime;
+  const mudo = !audio.paused && !audio.ended && !audio.error && audio.readyState < 3 && tocou === player.vez && c === preso.t;
+  preso = { t: c, n: mudo ? preso.n + 1 : 0 };
+  if (preso.n >= 5) { preso.n = 0; semSom(player.noAr, c, 'rede'); }
+}, 3000);
 let failsInRow = 0;
 let wantPlay = false; // ao abrir o app a última música só é preparada: se falhar aí, não incomoda
 audio.addEventListener('play', () => { wantPlay = true; });
 audio.addEventListener('playing', () => { failsInRow = 0; });
-audio.addEventListener('error', async () => {
+audio.addEventListener('error', () => {
   $('#play').classList.remove('buffering');
-  const t = player.current;
-  if (!t || !audio.src || !wantPlay) return;
+  if (!player.noAr || !audio.src || (player.espera && !player.espera.falhou)) return; // a próxima já está a caminho
+  buscando(null);
+  if (!wantPlay) return;
   wantPlay = false;
-  const at = audio.currentTime || player.startAt || 0;
+  semSom(player.noAr, parou());
+});
+const NESTE_PC = ['127.0.0.1', 'localhost'].includes(location.hostname);
+const parou = () => audio.currentTime || player.startAt || 0; // a música volta do ponto em que estava
+const DE_NOVO = ['Tentar de novo', async () => {
+  const t = player.daFila, at = player.espera ? 0 : parou();
+  await api('/tentar/' + t.id, { method: 'POST' });
+  prontas.set(t.id, Date.now());
+  naoTem.delete(t.id);
+  if (player.daFila === t) player.load(true, at);
+}];
+const baixadas = () => { location.hash = '#/downloads'; };
+/** As que já estão no PC, baixadas ou guardadas: tocam inteiras e na hora. */
+async function doPc() {
+  const [d, ouvidas] = await Promise.all([refreshDownloads(), api('/history/recent?limit=300').catch(() => []), refreshSaved()]);
+  const todas = new Map((d?.done || []).map((x) => [x.id, fromDownload(x)]));
+  for (const t of ouvidas) if (kept.has(t.id) && !todas.has(t.id)) todas.set(t.id, t);
+  return [...todas.values()];
+}
+const frase = (x) => String(x || '').replace(/\.?$/, '.');
+let insiste = { id: '', at: 0, n: 0 };
+let espiando = null; // relógio que olha se o YouTube voltou a mandar o som
+/** O som de `t` não veio. Tenta de novo do mesmo segundo; se não der, a fila segue com as que estão no PC, e a tela conta o que houve. */
+async function semSom(t, at, motivo) {
+  const vez = player.vez, segue = player.espera ? player.espera.segue : player.segue;
+  const [som, pc] = await Promise.all([api('/som?id=' + encodeURIComponent(t.id)).catch(() => ({})), doPc()]);
+  if (player.vez !== vez) return;
+  const q = player.queue, noPc = (x) => onPc(x.id);
   if (!navigator.onLine) {
     failsInRow = 0;
-    await refreshSaved();
-    if (player.current?.id !== t.id) return;
-    const i = player.queue.findIndex((x, k) => k > player.index && onPc(x.id));
-    if (i > 0) { toast('Sem internet. Tocando a próxima que está no PC.'); player.index = i; player.load(true); return; }
+    const i = q.findIndex((x, k) => k > player.index && noPc(x));
+    if (i > 0) { toast('Sem internet. Tocando a próxima que está no PC.'); player.index = i; return player.load(true, 0, true); }
     return showPlayError('Sem internet. As músicas que estão no PC continuam tocando.');
   }
-  // o som direto não veio (ou parou no meio): o player oficial continua do mesmo ponto, com a música inteira
-  let blocked = false;
-  $('#play').classList.add('buffering');
-  try {
-    await audio.tocarOficial(t.id, at);
-    failsInRow = 0;
-    Object.assign($('#quality'), { hidden: false, className: 'quality', textContent: 'YouTube' });
-    $('#fp-quality').textContent = 'YouTube';
+  if (__sala.estado().papel === 'convidado') { // quem insiste é a sala (sala.js)
+    await dorme(2500);
+    if (player.vez === vez && audio.error) showPlayError(`O som de “${t.title}” não veio neste PC. Quando a sala trocar de música, o Sonora tenta de novo.`, []);
     return;
-  } catch (e) { blocked = !!e.blocked; }
-  if (player.current?.id !== t.id) return;
-  $('#play').classList.remove('buffering');
-  if (blocked) toast(`O dono de “${t.title}” só deixa tocar no site do YouTube.`);
-  if (++failsInRow >= 3) { failsInRow = 0; return showPlayError('Várias músicas seguidas não tocaram. Veja a internet e tente de novo.'); }
-  if (!blocked) toast('Não deu para tocar esta música, indo para a próxima');
-  setTimeout(() => player.next(true), 1200);
-});
-function showPlayError(msg) {
+  }
+  const por = motivo || som.motivo || '';
+  if (!som.recusando && por !== 'naoexiste' && (at > 0 || por === 'rede' || !por)) {
+    if (insiste.id !== t.id || at > insiste.at + 20) insiste = { id: t.id, at, n: 0 };
+    if (insiste.n++ < 2) {
+      buscando(t, at > 0);
+      await dorme(1500 * insiste.n);
+      if (player.vez === vez) player.load(true, at, segue);
+      return;
+    }
+  }
+  if (por === 'naoexiste') naoTem.add(t.id);
+  if (por === 'naoexiste' || (!som.recusando && por !== 'rede')) { // só esta música não veio
+    if (++failsInRow >= (por === 'naoexiste' ? 12 : 3)) { failsInRow = 0; return showPlayError(`Várias músicas seguidas não tocaram. ${frase(som.texto)}`); }
+    toast(`“${t.title}” não tocou. ${som.texto ? frase(som.texto) + ' ' : ''}Indo para a próxima.`);
+    await dorme(1200);
+    if (player.vez === vez) player.next(player.repeat !== 'one');
+    return;
+  }
+  const primeira = !espiando;
+  if (som.recusando) espiando ??= setInterval(async () => {
+    const r = await api('/som').catch(() => null);
+    if (!r || r.recusando) return;
+    paraDeEspiar();
+    document.getElementById('play-error')?.remove();
+    toast('O YouTube voltou a mandar o som.');
+  }, 20000);
+  if (segue && failsInRow++ < 5) {
+    let i = q.findIndex((x, k) => k > player.index && noPc(x));
+    if (i < 0 && player.repeat === 'all') i = q.findIndex((x, k) => k < player.index && noPc(x));
+    if (i < 0 && !player.closed && pc.length) { // acabaram as da fila: continua com as outras do PC
+      const tem = new Set(q.map((x) => x.id));
+      const mais = await mixOrder(pc.filter((x) => !tem.has(x.id)), t);
+      if (player.vez !== vez) return;
+      if (mais.length) i = q.push(...mais) - mais.length;
+    }
+    if (i >= 0) {
+      if (primeira) toast(`${frase(som.texto || 'O som não chegou')} Por enquanto a fila segue com as que estão no PC.`);
+      player.index = i;
+      return player.load(true, 0, true);
+    }
+  }
+  const login = por === 'login' || por === 'semconta', n = pc.length;
+  const doPC = n ? [[n > 1 ? `Tocar as ${n} do PC` : 'Tocar a do PC', tocarDoPc]] : [];
+  showPlayError(`O som de “${t.title}” não veio. ${frase(som.texto || 'Pode ser a internet')}`, login && NESTE_PC ? [['Entrar na conta', entrarNaConta], ...doPC] : [DE_NOVO, ...doPC],
+    login ? (NESTE_PC ? 'Se você entrar, o Sonora busca o som pela sua conta.' : 'Entre na conta pelo Sonora do PC.') : som.recusando ? 'O Sonora avisa quando voltar.' : '');
+}
+function paraDeEspiar() { clearInterval(espiando); espiando = null; }
+audio.addEventListener('playing', () => { if (espiando && player.noAr && !onPc(player.noAr.id)) paraDeEspiar(); });
+async function tocarDoPc() {
+  const pc = await doPc();
+  if (!pc.length) throw new Error('Nenhuma música neste PC ainda');
+  player.playList(await mixOrder(pc), 0, { shuffle: false, context: 'No PC', closed: true });
+}
+async function entrarNaConta() {
+  const t = player.daFila;
+  await CONTAS.entrar((x) => toast(x));
+  if (t && player.daFila === t && (audio.paused || audio.error || player.espera)) player.load(true, player.espera ? 0 : parou());
+}
+/** Aviso embaixo da tela. Cada botão é [texto, o que faz]; o aviso some quando dá certo. */
+function showPlayError(msg, botoes = [DE_NOVO, ['Ver as baixadas', baixadas]], nota = '') {
   document.getElementById('play-error')?.remove();
   const d = document.createElement('div');
   d.id = 'play-error';
   d.setAttribute('role', 'alert');
-  d.innerHTML = `<span>${esc(msg)}</span><button data-r>Tentar de novo</button><a href="#/downloads">Ver as baixadas</a><button data-x aria-label="Fechar">${ICON.x}</button>`;
-  d.querySelector('[data-r]').onclick = async (e) => {
-    e.currentTarget.disabled = true;
-    try { await api('/tentar/' + player.current.id, { method: 'POST' }); d.remove(); player.load(true); } catch (x) { toast(x.message); d.querySelector('[data-r]').disabled = false; }
-  };
-  d.querySelectorAll('[data-x], a').forEach((x) => { x.onclick = () => d.remove(); });
+  d.innerHTML = `<div class="pe-texto">${esc(msg)}${nota ? `<small>${esc(nota)}</small>` : ''}</div>${botoes.map((b, i) => `<button data-r="${i}">${esc(b[0])}</button>`).join('')}<button data-x aria-label="Fechar">${ICON.x}</button>`;
+  d.querySelectorAll('[data-r]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try { await botoes[b.dataset.r][1](); d.remove(); } catch (x) { toast(x.message); b.disabled = false; }
+    };
+  });
+  d.querySelector('[data-x]').onclick = () => d.remove();
+  addEventListener('hashchange', () => d.remove(), { once: true }); // outra tela: não fica na frente dela
   document.body.append(d);
 }
 audio.addEventListener('playing', () => document.getElementById('play-error')?.remove());
@@ -1691,7 +1929,7 @@ $('#mute').onclick = () => {
 $('#np-fav').onclick = $('#fp-fav').onclick = () => toggleFavorite(player.current);
 
 if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('play', () => audio.play());
+  navigator.mediaSession.setActionHandler('play', () => (audio.error ? player.load(true, parou()) : audio.play()));
   navigator.mediaSession.setActionHandler('pause', () => audio.pause());
   navigator.mediaSession.setActionHandler('nexttrack', () => player.next());
   navigator.mediaSession.setActionHandler('previoustrack', () => player.prev());
@@ -1768,7 +2006,7 @@ function buildWordTimes(lines, duration) {
 }
 
 // Ajuste automático: desconta o atraso real da saída de áudio do PC (Bluetooth, fones, etc.)
-const outLatency = () => { try { return ui.lyricsAuto && actx && !audio.oficial ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
+const outLatency = () => { try { return ui.lyricsAuto && actx ? Math.min(0.6, (actx.outputLatency || 0) + (actx.baseLatency || 0)) : 0; } catch { return 0; } };
 const lyrDelay = () => ((window.__cfg?.lyricsDelay || 0) / 1000) + (lyr.offset || 0) - outLatency();
 
 // depois de pular na música, a letra reencontra o trecho na hora
@@ -2169,13 +2407,13 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.menu-wrap'))
 // ---------- fila ----------
 function queueHTML() {
   if (!player.queue.length) return '<div class="empty">A fila está vazia.</div>';
-  const item = (t, i) => `<div class="q-item ${i === player.index ? 'current' : ''}" data-qi="${i}"><img loading="lazy" decoding="async" src="${esc(bigThumb(t.thumb, 120))}" alt="">
+  const cur = player.current, de = player.index + (player.espera ? 0 : 1);
+  const item = (t, i) => `<div class="q-item ${t === cur ? 'current' : i === player.index ? 'buscando' : ''}" data-qi="${i}"><img loading="lazy" decoding="async" src="${esc(bigThumb(t.thumb, 120))}" alt="">
     <div style="min-width:0"><div class="q-title">${esc(t.title)}</div><div class="q-sub">${esc(artistNames(t))}</div></div>
-    ${i === player.index ? '' : `<button class="icon-btn" data-qrm="${i}" title="Tirar da fila">${ICON.x}</button>`}</div>`;
-  const cur = player.current;
-  const rest = player.queue.slice(player.index + 1);
-  return (cur ? `<div class="q-cover"><img src="${esc(bigThumb(cur.thumb, 544))}" alt=""><b>${esc(cur.title)}</b><span>${artistLinks(cur)}</span></div><div class="q-label q-now">Tocando agora</div>${item(cur, player.index)}` : '') +
-    `<div class="q-label"><span>A seguir</span><span>${rest.length}</span></div>` + rest.map((t, k) => item(t, player.index + 1 + k)).join('') +
+    ${t === cur || i === player.index ? '' : `<button class="icon-btn" data-qrm="${i}" title="Tirar da fila">${ICON.x}</button>`}</div>`;
+  const rest = player.queue.slice(de);
+  return (cur ? `<div class="q-cover"><img src="${esc(bigThumb(cur.thumb, 544))}" alt=""><b>${esc(cur.title)}</b><span>${artistLinks(cur)}</span></div><div class="q-label q-now">Tocando agora</div>${item(cur, player.queue.indexOf(cur))}` : '') +
+    `<div class="q-label"><span>A seguir</span><span>${rest.length}</span></div>` + rest.map((t, k) => item(t, de + k)).join('') +
     (player.radioSeed ? `<div class="q-note">${ICON.radio} Rádio automática: músicas parecidas entram sozinhas.</div>` : '');
 }
 function renderQueues() {
@@ -2479,7 +2717,7 @@ audio.addEventListener('play', ensureAudioGraph);
 const rawToggle = player.toggle.bind(player);
 player.toggle = function () {
   if (!this.current) return;
-  if (!nodes) return rawToggle();
+  if (!nodes || audio.error) return rawToggle(); // a música falhou: play busca o som de novo
   if (audio.paused) { nodes.fade.gain.value = 0; audio.play().catch(() => {}); rampFade(1, 0.25); }
   else { rampFade(0, 0.2); setTimeout(() => audio.pause(), 210); }
 };
@@ -2523,13 +2761,13 @@ function startCrossfade(left) {
   ghost.play().catch(fallback);
   setTimeout(fallback, 1800); // se o fantasma demorar, cai para o fade simples
 }
-const rawLoad = player.load.bind(player);
-player.load = function (autoplay, startAt) {
+const rawPoe = player.poe.bind(player);
+player.poe = function (autoplay, startAt, segue) {
   flushListen(true);
   fadeInNext = autoplay && fx.fade > 0;
   fadingOut = false;
   if (nodes) nodes.fade.gain.value = fadeInNext ? 0 : 1;
-  const r = rawLoad(autoplay, startAt);
+  const r = rawPoe(autoplay, startAt, segue);
   applyFx();
   updateNerd();
   pipUpdate();
@@ -2542,7 +2780,8 @@ audio.addEventListener('playing', () => {
 audio.addEventListener('timeupdate', () => {
   const left = (audio.duration - audio.currentTime) / (audio.playbackRate || 1);
   const hasNext = player.repeat !== 'off' || player.index < player.queue.length - 1 || player.radioSeed;
-  if (fx.fade > 0 && nodes && !audio.oficial && !fadingOut && hasNext && player.repeat !== 'one' && !sleep.endOfTrack && left > 0.6 && left <= fx.fade && !audio.paused && !audio.seeking) {
+  // sem a próxima pronta não mistura: esta toca até o fim
+  if (fx.fade > 0 && nodes && !fadingOut && !player.espera && pronta(player.proximas(1)[0]?.id) && hasNext && player.repeat !== 'one' && !sleep.endOfTrack && left > 0.6 && left <= fx.fade && !audio.paused && !audio.seeking) {
     fadingOut = true;
     startCrossfade(left);
   }
@@ -2839,8 +3078,8 @@ function squareImage(file, size) {
 // =====================================================================
 const rawNextAuto = player.next.bind(player);
 player.next = function (auto = false) {
-  if (this.current && this.index >= this.queue.length - 1 && this.repeat === 'off' && !this.radioSeed && !this.closed && ui.autoplay) {
-    this.radioSeed = this.current.id;
+  if (this.daFila && this.index >= this.queue.length - 1 && this.repeat === 'off' && !this.radioSeed && !this.closed && ui.autoplay) {
+    this.radioSeed = this.daFila.id;
   }
   return rawNextAuto(auto);
 };
@@ -2854,7 +3093,7 @@ player.updateNowPlaying = function () {
 
 let analyser = null, silentFor = 0, skipping = false;
 setInterval(() => {
-  if (!fx.skipSilence || audio.oficial || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
+  if (!fx.skipSilence || !nodes || audio.paused || audio.seeking || fadingOut) { if (skipping) { skipping = false; applyFx(); } return; }
   const an = getAnalyser();
   if (!an) return;
   const buf = new Float32Array(an.fftSize);
@@ -3028,8 +3267,8 @@ function recentSearchesHTML() {
   };
   $('#q-clear').onclick = () => {
     if (player.queue.length <= 1) return toast('A fila já está vazia');
-    player.queue = player.current ? [player.current] : [];
-    player.index = player.current ? 0 : -1;
+    player.queue = player.daFila ? [player.daFila] : [];
+    player.index = player.daFila ? 0 : -1;
     player.radioSeed = null;
     renderQueues(); player.save();
     toast('Fila limpa');
@@ -3037,7 +3276,7 @@ function recentSearchesHTML() {
 })();
 function moveInQueue(from, to) {
   if (from === to || from < 0 || to < 0 || from >= player.queue.length || to >= player.queue.length) return;
-  const cur = player.current;
+  const cur = player.daFila;
   const [t] = player.queue.splice(from, 1);
   player.queue.splice(to, 0, t);
   player.index = player.queue.indexOf(cur);
@@ -3155,7 +3394,7 @@ const MOD = initModules({
 initComunidade({ api, view, $, esc, ICON, toast, store, routes, player, loading, loadMyPlaylists });
 const PERS = initPersonalizar({ $, esc, ICON, toast, sw, sl, seg, row, presets: MOD.presets, player, applyArtworkColors });
 BIB = initBiblioteca({ api, $, esc, ICON, toast, routes, route, view, presets: MOD.presets, renderLibList, getPlaylists: allPlaylists, state: () => ({ downloaded, active: activeDownloads }), startDlPolling, refreshDownloads });
-CONTAS = initContas({ api, $, esc, ICON, toast, view, routes, cardHTML, renderLibList, onAccount: () => { renderAccount(); loadYtLib(); route(); } });
+CONTAS = initContas({ api, $, esc, ICON, toast, view, routes, cardHTML, renderLibList, onAccount: () => { loginWarned = false; naoTem.clear(); renderAccount(); loadYtLib(); route(); } });
 PLS = initBuscaPlaylists({ soft, api, view, $, esc, ICON, toast, routes, cardHTML, loading, player, renderQueues, fmtTime, loadMyPlaylists, mixOrder });
 initNovidades({ routes, view, esc, store, lyricDemo: PERS.lyricDemo, $ });
 const EXTRAS = initExtras({

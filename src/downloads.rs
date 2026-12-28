@@ -87,7 +87,7 @@ fn spawn_job(st: Arc<State>, id: String) {
             Ok(()) => {
                 jobs(|j| j.remove(&id));
                 // respiro entre uma e outra: muito pedido seguido faz o YouTube recusar tudo
-                if da_rede { tokio::time::sleep(std::time::Duration::from_secs(5)).await; }
+                if da_rede { tokio::time::sleep(std::time::Duration::from_secs(2)).await; }
             }
             Err(m) => {
                 let cancelled = jobs(|j| j.get(&id).map_or(true, |x| x.cancelled));
@@ -173,7 +173,8 @@ async fn run(st: &Arc<State>, id: &str) -> Result<(), String> {
     }
     'attempt: for attempt in 0..2 {
         if src.is_some() { break; }
-        let s_ = crate::yt::audio_source(&st.root, id).await?;
+        if attempt == 0 && !crate::yt::pronta(id) { crate::adiantar::respiro().await; if cancelled(id) { return Err("cancelado".into()); } }
+        let s_ = crate::yt::fundo(crate::yt::audio_source(id)).await?;
         let total = s_.size;
         let mut out = tokio::fs::File::create(&raw).await.map_err(|e| e.to_string())?;
         let mut pos: u64 = 0;

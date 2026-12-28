@@ -2,10 +2,13 @@
 // (links de áudio atuais do YouTube e login com o Google). Escuta só em 127.0.0.1.
 import http from 'node:http';
 import * as yt from './yt.js';
+import { state } from './config.js';
 
 const PORT = Number(process.env.SONORA_HELPER_PORT || 47900);
 const PARENT = Number(process.env.SONORA_PARENT_PID || 0);
-if (PARENT) setInterval(() => { try { process.kill(PARENT, 0); } catch { process.exit(0); } }, 4000).unref?.();
+const CHAVE = process.env.SONORA_HELPER_CHAVE || ''; // só o Sonora que abriu este ajudante sabe
+process.on('unhandledRejection', (e) => console.error('erro solto', e?.message || e)); // não derruba o ajudante
+if (PARENT) setInterval(() => { try { process.kill(PARENT, 0); } catch { process.exit(0); } }, 1000).unref?.(); // solta a porta logo: a pessoa pode reabrir o Sonora em seguida
 
 const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
 const body = (req) => new Promise((ok) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { try { ok(JSON.parse(b || '{}')); } catch { ok({}); } }); });
@@ -26,6 +29,14 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/auth/cookie') {
       const { cookie } = await body(req);
       return send(res, 200, await yt.setCookie(String(cookie || '')));
+    }
+    if (u.pathname === '/auth/jar' || u.pathname === '/auth/renovar') {
+      if (!CHAVE || req.headers['x-sonora'] !== CHAVE) return send(res, 403, { error: 'negado' });
+      if (u.pathname === '/auth/jar') return send(res, 200, { cookie: state.cookie || '' });
+      const { antes, cookie } = await body(req);
+      const vale = Boolean(cookie) && state.cookie === antes; // trocou de conta no meio: fica o login novo
+      if (vale) state.cookie = String(cookie); // quem grava no cofre é o src/cofre.rs
+      return send(res, 200, { ok: vale });
     }
     if (u.pathname === '/auth/logout') { await yt.logout(); return send(res, 200, { ok: true }); }
     send(res, 404, { error: 'rota desconhecida' });

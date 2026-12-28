@@ -74,10 +74,8 @@ body[data-sidebar="compact"] .lib-sub, body[data-sidebar="compact"] .brand .beta
 }
 
 /* aviso de música que não tocou */
-#play-error { position: fixed; z-index: 60; left: 50%; translate: -50% 0; bottom: calc(var(--player-h) + 22px); display: flex; align-items: center; gap: 14px; max-width: min(860px, 94vw); padding: 13px 16px 13px 20px; border-radius: 16px; background: #f6eef0; color: #1c1216; font-weight: 600; box-shadow: 0 18px 50px rgb(0 0 0 / .5); }
+#play-error { position: fixed; z-index: 60; width: max-content; left: 50%; translate: -50% 0; bottom: calc(var(--player-h) + 22px); display: flex; align-items: center; gap: 14px; max-width: min(860px, 94vw); padding: 13px 16px 13px 20px; border-radius: 16px; background: #f6eef0; color: #1c1216; font-weight: 600; box-shadow: 0 18px 50px rgb(0 0 0 / .5); }
 #play-error button[data-r] { padding: 9px 15px; border-radius: 999px; background: #1c1216; color: #fff; white-space: nowrap; }
-#play-error a.pe-main { white-space: nowrap; padding: 9px 15px; border-radius: 999px; background: #1c1216; color: #fff; text-decoration: none; }
-#play-error a:not(.pe-main) { text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 #play-error svg { width: 18px; height: 18px; }
 /* =====================================================================
    5.5: app mais limpo e com mais presença, no espírito do Sonora de sempre
@@ -414,21 +412,16 @@ body[data-lycase="maiuscula"] .ly-stage { text-transform: uppercase; }
 .picker.solid input { opacity: 0; } .swatches.gc { margin: 0; } .swatches.gc .picker { width: 42px; height: 42px; border-color: rgb(255 255 255 / .5); }
 .setting select { background: rgb(28 28 34); border: 1px solid var(--line); color: var(--text); border-radius: var(--r); padding: 8px 10px; font: inherit; }
 
-/* player oficial do YouTube: entra quando o som direto é recusado. Precisa ficar à vista, com pelo menos 200 px de altura */
-#yt-oficial { position: fixed; z-index: 45; right: 24px; bottom: calc(var(--player-h) + 22px); width: 200px; animation: yo-in .28s cubic-bezier(.2, .9, .25, 1); }
-@keyframes yo-in { from { opacity: 0; transform: translateY(14px); } }
-#yt-oficial.esq { right: auto; left: 24px; }
-#yt-oficial iframe { display: block; width: 100%; height: var(--yo-h, 200px); border: 0; background: #000; border-radius: calc(var(--r) + 4px); box-shadow: 0 14px 34px rgb(0 0 0 / .45); }
-/* o botão fica fora do vídeo e só aparece com o mouse perto */
-#yt-oficial button { position: absolute; right: 0; bottom: 100%; width: 34px; height: 30px; font-size: 15px; color: #fff; opacity: 0; transition: opacity .15s; text-shadow: 0 1px 4px #000; }
-#yt-oficial:hover button, #yt-oficial button:focus-visible { opacity: 1; }
-body.oficial-capa #fp-art { visibility: hidden; } body.oficial-capa #yt-oficial button { display: none; }
-body.oficial:not(.oficial-lado) .view { padding-bottom: 240px; } body.oficial:not(.oficial-lado) .rpanel .panel-body { padding-bottom: 220px; }
-/* na barra lateral o vídeo tem o lugar dele. Com pouca altura, o menu vira ícones e a biblioteca continua cabendo */
-#yo-lugar { display: none; flex: none; } body.oficial-lado #yo-lugar { display: block; } body.oficial-lado #yt-oficial button { display: none; }
-body.oficial-lado #yt-oficial iframe { box-shadow: none; }
-body.oficial-apertado .nav-panel nav { display: grid; grid-template-columns: repeat(4, 1fr); } body.oficial-apertado .nav-panel nav a { justify-content: center; padding: 9px 0; position: relative; }
-body.oficial-apertado .nav-panel nav a span { display: none; } body.oficial-apertado .nav-panel nav a :is(.new-dot, .junto-n) { position: absolute; top: 2px; right: 2px; margin: 0; }
+/* quando falta som: o aviso com botões e a pílula de quem está sendo buscada */
+#play-error .pe-texto small { display: block; margin-top: 4px; font-weight: 450; font-size: 12.5px; line-height: 1.4; opacity: .78; }
+#play-error button[data-r]:not([data-r="0"]) { background: none; color: inherit; box-shadow: inset 0 0 0 1px rgb(28 18 22 / .35); }
+#buscando { position: fixed; z-index: 58; left: 50%; bottom: calc(var(--player-h) + 20px); translate: -50% 0; display: flex; align-items: center; gap: 10px; max-width: min(560px, 90vw); padding: 9px 16px 9px 12px; border-radius: 999px; background: rgb(28 28 34); color: var(--text); font-size: 13px; box-shadow: 0 8px 26px rgb(0 0 0 / .45); pointer-events: none; }
+#buscando { overflow: hidden; } #buscando .anda { position: absolute; inset: 0; transform-origin: left; background: rgb(255 255 255 / .09); animation: anda 7s cubic-bezier(.35, .55, .6, 1) both; } @keyframes anda { from { transform: scaleX(0); } to { transform: scaleX(.96); } }
+#buscando > :not(.anda) { position: relative; }
+#buscando[hidden] { display: none; } #buscando span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #buscando .spinner { flex: none; width: 15px; height: 15px; border-width: 2px; }
+#fp:not([hidden]) ~ #buscando { bottom: auto; top: 58px; }
+body.tem-busca .toast, body.tem-busca #play-error { bottom: calc(var(--player-h) + 72px); }
+.track.buscando, .q-item.buscando { background: var(--surf-hover); }
 
 /* ouvir junto */
 .junto { max-width: 1040px; } .junto > .muted { max-width: 68ch; }

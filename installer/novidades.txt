@@ -1,6 +1,15 @@
 ﻿Versão 5.10
+- O som agora vem pela sua conta do YouTube: música inteira, sem anúncio e sem vídeo na tela. Entre em Ajustes, Contas
+- Sem silêncio: a música de agora toca até a nova ficar pronta, e a tela mostra o que está buscando
+- As duas próximas da fila já ficam prontas no PC, e a troca é na hora
+- A busca do som começa antes do clique: a música sob o mouse, a próxima da fila e as que estão na tela
+- Você entra uma vez: o login fica salvo no PC e, se o YouTube encerrar ele, o Sonora entra de novo sozinho. Se o Google pedir a senha, ele avisa
+- Se o som parar no meio, o Sonora continua do mesmo segundo. Se não der, ele avisa e toca as que estão no PC
+- A peça que busca o som é o yt-dlp, um programa livre. Ela se atualiza sozinha e volta atrás se a versão nova vier com defeito
 - Ouvir junto: crie uma sala, mande o convite e ouça a mesma música que seus amigos, no mesmo segundo. Seu PC é o servidor
-- O vídeo do YouTube saiu de cima das coisas: agora fica na barra lateral, como capa
+- Conserto: depois de uma música falhar, o botão de tocar não respondia
+- Conserto: música que não existe mais não prende o player
+- Aviso: o Sonora não é um app oficial. O YouTube pode limitar por um tempo uma conta usada assim. Se preferir, entre com uma conta só para a música
 
 Versão 5.9.1
 - Quadro do YouTube menor e sem a barra de texto

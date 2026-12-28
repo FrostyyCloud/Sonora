@@ -4,3 +4,4 @@ ffmpeg.exe
 helper/node_modules/
 gen/
 .claude/
+yt-dlp/

@@ -4,7 +4,10 @@ import { LYRIC_STYLES } from './lyric-styles.js';
 const VERSION = '5.10';
 const NEW = [
   ['Ouvir junto', 'Crie uma sala e mande o convite: seus amigos ouvem a mesma música que você, no mesmo segundo. Seu PC segura a ligação, e nada passa por outro servidor.', 'Criar uma sala', '#/junto'],
-  ['Música inteira', 'O som direto em Opus vem primeiro. Se o YouTube recusar, a música toca inteira pelo player oficial dele, em um lugar só dele na barra lateral. O AAC cortado em 1 minuto acabou.', '', ''],
+  ['O som vem pela sua conta', 'Música inteira, sem anúncio e sem vídeo do YouTube na tela. Entre na sua conta uma vez, e o Sonora busca o som por ela. O Sonora não é um app oficial: o YouTube pode limitar por um tempo uma conta usada assim. Se preferir, use uma conta só para a música.', 'Entrar na conta', '#/settings?c=conta'],
+  ['Entre uma vez só', 'O login fica salvo no PC assim que você entra, cifrado pelo Windows. Se o YouTube encerrar ele, o Sonora entra de novo sozinho, sem mostrar nada. Se o Google pedir a senha, ele avisa. Desconectar apaga tudo.', 'Ver a conta', '#/settings?c=conta'],
+  ['O som chega antes', 'A busca agora começa antes do clique: a música sob o mouse, a próxima da fila e as que estão na tela. Com sorte, ela toca na hora. Quando não dá para adivinhar, uma barra mostra quanto falta.', '', ''],
+  ['Sem silêncio entre as músicas', 'As duas próximas da fila já ficam prontas no PC, e a troca é na hora. Escolheu outra? A de agora toca até a nova chegar. Se o som parar no meio, ele continua do mesmo segundo.', '', ''],
   ['Mixes do seu histórico', 'O Início agora monta listas com o que você já ouviu: a da hora do dia, as que você mais repetiu, as que você largou, descobertas e favoritas esquecidas. Funciona sem internet.', 'Ver no Início', '#/home'],
   ['Muito mais para personalizar', 'Seu próprio degradê, tom de cor nos painéis, cor tirada da sua imagem, qualquer fonte do PC, menu na direita, barra de tempo no topo, cor da letra, tema de dia e de noite, 6 temas novos e visual surpresa. Errou? Desfazer.', 'Personalizar', '#/personalizar'],
   ['Caixa de comandos', 'Aperte Ctrl + K em qualquer tela. Digite uma música, uma playlist, uma tela ou uma ação e aperte Enter.', '', ''],
@@ -13,7 +16,6 @@ const NEW = [
   ['Busca melhor', 'As músicas agora aparecem com o cantor e a duração, e o melhor resultado vem em destaque.', '', ''],
   ['Aleatório da lista inteira', 'Ligue o aleatório e todas as músicas da playlist entram, também as que vêm antes da que você escolheu. O que tocou há pouco vai mais para o fim, e o mesmo cantor não toca duas vezes seguidas quando dá para evitar. Desligue e a ordem da playlist volta.', '', ''],
   ['Muito mais leve', 'Com imagem de fundo e fundo que pulsa, a tela travava. Agora o vidro sai pronto do Rust. Atrás de um jogo, o Sonora quase não desenha.', '', ''],
-  ['Só som direto', 'O player do YouTube saiu do Sonora, e os anúncios dele foram junto. Se o YouTube cortar uma música, toca o começo e o Sonora passa para a próxima.', '', ''],
   ['Músicas guardadas', 'A música que toca inteira fica guardada no PC e toca de novo na hora, mesmo sem internet. Um ponto colorido na lista mostra quais são. Você escolhe o espaço máximo.', 'Ver o espaço usado', '#/settings?c=downloads'],
   ['Letra mais forte', 'O estilo Padrão voltou e é o de fábrica, junto de Maré e Palavra viva. A fonte agora é bem mais robusta, e dá para trocar entre cinco.', 'Escolher a letra', '#/personalizar?t=letra'],
   ['Letra no tempo certo', 'O Sonora agora ouve a música no seu PC, acha onde a voz começa e acerta a letra sozinho. Acontece na primeira vez de cada música.', '', ''],

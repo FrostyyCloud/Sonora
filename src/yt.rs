@@ -1,10 +1,11 @@
 // Acesso ao YouTube Music (via rustypipe) no mesmo formato que o front-end já espera.
-use rustypipe::client::{ClientType, RustyPipe};
+use rustypipe::client::RustyPipe;
 use rustypipe::model::richtext::ToPlaintext;
 use rustypipe::model::{AlbumItem, ArtistId, ArtistItem, MusicItem, MusicPlaylistItem, Thumbnail, TrackItem};
 use rustypipe::param::{Country, Language};
 use serde_json::{json, Value};
-use std::{collections::HashMap, future::Future, path::Path, sync::Mutex, time::{Duration, Instant}};
+use crate::motor::{Falha, Motivo};
+use std::{collections::HashMap, future::Future, path::Path, sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}, Mutex}, time::{Duration, Instant}};
 use tokio::sync::OnceCell;
 
 static RP: OnceCell<RustyPipe> = OnceCell::const_new();
@@ -48,6 +49,10 @@ pub fn clear_cache() {
     if let Some(m) = SRC.lock().unwrap().as_mut() { m.clear(); }
     *NO_256.lock().unwrap() = None;
     *RECUSA.lock().unwrap() = None;
+    *FALHOU.lock().unwrap() = None;
+    PREMIUM.store(false, Ordering::SeqCst);
+    crate::motor::esquece();
+    anota_som();
 }
 
 /// Guarda a resposta por um tempo: abrir de novo uma tela já vista é instantâneo.
@@ -372,14 +377,19 @@ fn best_audio(list: &[Value]) -> Option<&Value> {
     })
 }
 /// Confere se o arquivo abre de verdade, perto do fim (alguns só entregam o começo).
-async fn opens(url: &str, size: u64) -> bool {
+pub async fn opens(url: &str, size: u64) -> bool {
     let at = size * 9 / 10; // os cortados entregam só o primeiro minuto
     match crate::net::http().get(url).header("User-Agent", UA).header("Range", format!("bytes={at}-{}", at + 1023)).timeout(Duration::from_secs(10)).send().await {
-        Ok(r) => r.status().is_success(),
+        Ok(r) => r.status().is_success() && r.bytes().await.is_ok(), // lido até o fim, a música usa a mesma ligação
         Err(_) => false,
     }
 }
-const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+/// Abre a ligação com o servidor da música enquanto ela não é liberada, como a página do YouTube faz.
+pub fn acena(url: &str) {
+    let Some(u) = tauri::Url::parse(url).ok().and_then(|u| u.join("/generate_204").ok()) else { return };
+    tokio::spawn(async move { if let Ok(r) = crate::net::http().get(u).header("User-Agent", UA).timeout(Duration::from_secs(5)).send().await { let _ = r.bytes().await; } });
+}
+pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 
 /// Pede a lista de arquivos ao helper e devolve o melhor. `hq`: só serve se for o de 256 kbps do Premium.
 async fn from_client(id: &str, client: &str, test: bool, hq: bool) -> Result<Source, String> {
@@ -388,9 +398,11 @@ async fn from_client(id: &str, client: &str, test: bool, hq: bool) -> Result<Sou
     let f = best_audio(&list).ok_or("Nenhum formato de áudio disponível")?;
     let (url, itag, size) = (f["url"].as_str().unwrap_or("").to_string(), f["itag"].as_u64().unwrap_or(0) as u32, f["size"].as_u64().unwrap_or(0));
     if hq && ![141, 774].contains(&itag) {
-        *NO_256.lock().unwrap() = Some(Instant::now() + Duration::from_secs(3600));
+        *NO_256.lock().unwrap() = Some(Instant::now() + Duration::from_secs(24 * 3600));
+        anota_som();
         return Err("Conta sem o som de 256 kbps".into());
     }
+    if hq { PREMIUM.store(true, Ordering::SeqCst); }
     if test && !opens(&url, size).await { return Err(format!("O YouTube não liberou o arquivo ({client})")); }
     let mime = f["mime"].as_str().unwrap_or("audio/mp4").to_string();
     let until = tauri::Url::parse(&url).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "expire").and_then(|(_, v)| v.parse::<i64>().ok()));
@@ -406,109 +418,205 @@ fn ready(id: &str) -> Option<Source> {
     SRC.lock().unwrap().as_ref().and_then(|m| m.get(id)).filter(|s| s.expires > Instant::now() + Duration::from_secs(60)).cloned()
 }
 
-/// O YouTube está pedindo login para provar que não é robô. Enquanto durar, ninguém insiste.
-struct Recusa { ate: Instant, passo: usize, testando: bool }
+/// A conta tem o som de 256 kbps. O motor pergunta pelo endereço do YouTube Music, que é onde ele aparece.
+static PREMIUM: AtomicBool = AtomicBool::new(false);
+pub fn premium() -> bool { PREMIUM.load(Ordering::SeqCst) }
+
+tokio::task_local! { static FUNDO: (); }
+/// Marca a busca que ninguém está esperando: as próximas da fila e os downloads.
+pub async fn fundo<T>(f: impl Future<Output = T>) -> T { FUNDO.scope((), f).await }
+pub fn no_fundo() -> bool { FUNDO.try_with(|_| ()).is_ok() }
+
+/// Enquanto alguém espera por uma música, o que roda no fundo dá a vez.
+static FRENTE: AtomicUsize = AtomicUsize::new(0);
+pub struct Frente;
+impl Frente { pub fn nova() -> Self { FRENTE.fetch_add(1, Ordering::SeqCst); Frente } }
+impl Drop for Frente { fn drop(&mut self) { FRENTE.fetch_sub(1, Ordering::SeqCst); } }
+pub fn ocupado() -> bool { FRENTE.load(Ordering::SeqCst) > 0 }
+
+/// O que houve com cada música que não veio: a tela pergunta por aqui, e a que não existe não é pedida de novo à toa.
+static FALHOU: Mutex<Option<HashMap<String, (Instant, Falha)>>> = Mutex::new(None);
+pub fn falhou(id: &str) -> Option<Falha> {
+    FALHOU.lock().unwrap().as_ref().and_then(|m| m.get(id)).filter(|(t, f)| f.motivo == Motivo::NaoExiste && t.elapsed() < Duration::from_secs(1800)).map(|(_, f)| f.clone())
+}
+pub fn anota(id: &str, f: &Falha) {
+    let mut g = FALHOU.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    if m.len() > 300 { m.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(1800)); }
+    m.insert(id.into(), (Instant::now(), f.clone()));
+}
+fn perdoa(id: &str) { if let Some(m) = FALHOU.lock().unwrap().as_mut() { m.remove(id); } }
+
+/// O YouTube está pedindo login para mandar o som. Enquanto durar, ninguém insiste sem conta.
+struct Recusa { passo: usize, id: String }
 static RECUSA: Mutex<Option<Recusa>> = Mutex::new(None);
-const ESPERAS_MIN: [u64; 4] = [10, 20, 30, 30];
-const AVISO: &str = "O YouTube pediu login para confirmar que você não é um bot";
+static VEZ: AtomicU64 = AtomicU64::new(0);
+const ESPERAS_MIN: [u64; 4] = [10, 20, 30, 60];
 
 fn e_recusa(m: &str) -> bool { let m = m.to_lowercase(); m.contains(" bot") || m.contains("robô") }
-fn recusou() {
-    let mut g = RECUSA.lock().unwrap();
-    let passo = g.as_ref().map_or(0, |r| (r.passo + 1).min(ESPERAS_MIN.len() - 1));
-    *g = Some(Recusa { ate: Instant::now() + Duration::from_secs(ESPERAS_MIN[passo] * 60), passo, testando: false });
+/// Anota a recusa e marca o próximo teste: uma música só, com um cliente só, mesmo que ninguém clique em nada.
+/// `conta`: o som já vem pela conta, então basta perguntar de hora em hora.
+fn recusou(id: &str, conta: bool) {
+    let passo = {
+        let mut g = RECUSA.lock().unwrap();
+        let ultimo = ESPERAS_MIN.len() - 1;
+        let passo = if conta { ultimo } else { g.as_ref().map_or(0, |r| (r.passo + 1).min(ultimo)) };
+        *g = Some(Recusa { passo, id: id.into() });
+        passo
+    };
+    anota_som();
+    testa_depois(passo);
 }
-/// Está recusando? Passado o prazo continua valendo "sim" para quem clicou,
-/// e UM teste, com um cliente só, roda por trás com a música atual.
-pub fn recusando(id: &str) -> bool {
-    #[cfg(debug_assertions)]
-    if std::env::var("SONORA_TESTE_RECUSA").is_ok() { return true; } // só na versão de teste
-    let mut g = RECUSA.lock().unwrap();
-    let Some(r) = g.as_mut() else { return false };
-    if Instant::now() >= r.ate && !r.testando {
-        r.testando = true;
-        let id = id.to_string();
-        tokio::spawn(async move {
+fn testa_depois(passo: usize) {
+    let mut espera = Duration::from_secs(ESPERAS_MIN[passo] * 60);
+    #[cfg(debug_assertions)] // só na versão de teste: não espera 10 minutos
+    if let Some(s) = std::env::var("SONORA_TESTE_ESPERA").ok().and_then(|s| s.parse().ok()) { espera = Duration::from_secs(s); }
+    let vez = VEZ.fetch_add(1, Ordering::SeqCst) + 1;
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(espera).await;
+            if VEZ.load(Ordering::SeqCst) != vez { return; } // outro teste tomou o lugar deste
+            let Some(id) = RECUSA.lock().unwrap().as_ref().map(|r| r.id.clone()) else { return };
+            if id.is_empty() { continue; } // ninguém pediu música desde que o app abriu
             match from_client(&id, "VISIONOS", true, false).await {
-                Ok(s) => { SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, s); *RECUSA.lock().unwrap() = None; }
-                Err(m) if e_recusa(&m) => recusou(),
-                Err(_) => if let Some(r) = RECUSA.lock().unwrap().as_mut() { r.testando = false; r.ate = Instant::now() + Duration::from_secs(120); }, // rede ou só esta música: não conclui nada
+                Ok(s) => { crate::diz!("o YouTube voltou a mandar o som sem conta"); return voltou(&id, s) }
+                Err(m) if e_recusa(&m) => return recusou(&id, crate::motor::com_conta().await),
+                Err(m) => { crate::diz!("teste sem conta {id}: {m}"); espera = Duration::from_secs(600); } // rede ou só esta música: não conclui nada
             }
-        });
-    }
-    true
+        }
+    });
 }
-pub async fn audio_source(root: &Path, id: &str) -> Result<Source, String> {
+fn guarda(id: &str, s: Source) { SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.into(), s); }
+fn voltou(id: &str, s: Source) { guarda(id, s); *RECUSA.lock().unwrap() = None; anota_som(); }
+
+/// O que se aprendeu sobre o som vale por um dia: ao abrir de novo, a primeira música já vai pelo caminho certo.
+fn anota_som() {
+    let agora = crate::store::now_ms();
+    let v = json!({ "recusou": RECUSA.lock().unwrap().as_ref().map(|_| agora), "sem256": NO_256.lock().unwrap().filter(|t| *t > Instant::now() + Duration::from_secs(3600)).map(|_| agora) });
+    let dir = crate::motor_versao::raiz();
+    if std::fs::create_dir_all(dir).is_ok() { crate::store::write_json(&dir.join("som.json"), &v, false); }
+}
+pub fn lembra() {
+    let v = crate::store::read_json(&crate::motor_versao::raiz().join("som.json"), Value::Null);
+    let falta = |k: &str| v[k].as_i64().map(|t| 24 * 3600_000 - (crate::store::now_ms() - t)).filter(|d| (1..=24 * 3600_000).contains(d));
+    if falta("recusou").is_some() { *RECUSA.lock().unwrap() = Some(Recusa { passo: ESPERAS_MIN.len() - 1, id: String::new() }); }
+    if let Some(d) = falta("sem256") { *NO_256.lock().unwrap() = Some(Instant::now() + Duration::from_millis(d as u64)); }
+}
+/// Ao abrir: se a recusa de antes ainda vale, marca o próximo teste sem conta.
+pub fn vigia() { if RECUSA.lock().unwrap().is_some() { testa_depois(ESPERAS_MIN.len() - 1); } }
+
+/// O YouTube está recusando o som sem conta?
+pub fn fora() -> bool {
+    // só na versão de teste: "1" recusa sempre; um arquivo recusa enquanto ele existir
+    #[cfg(debug_assertions)]
+    if std::env::var("SONORA_TESTE_RECUSA").is_ok_and(|f| f == "1" || Path::new(&f).exists()) { return true; }
+    RECUSA.lock().unwrap().is_some()
+}
+/// Está recusando? Se estiver, o próximo teste usa a música que a pessoa quer ouvir agora.
+pub fn recusando(id: &str) -> bool {
+    if let Some(r) = RECUSA.lock().unwrap().as_mut() { r.id = id.into(); }
+    fora()
+}
+/// O que a tela precisa saber quando falta som: se nenhuma música nova vem agora, e o que houve com esta.
+pub async fn estado(id: &str) -> Value {
+    let geral = if fora() { crate::motor::parado().await } else { None };
+    let desta = FALHOU.lock().unwrap().as_ref().and_then(|m| m.get(id)).filter(|(t, _)| t.elapsed() < Duration::from_secs(600)).map(|(_, f)| f.clone());
+    let recusando = geral.is_some();
+    let f = desta.or(geral);
+    json!({ "recusando": recusando, "motivo": f.as_ref().map(|f| f.motivo.nome()), "texto": f.map(|f| f.texto) })
+}
+pub fn pronta(id: &str) -> bool { ready(id).is_some() }
+/// O som que a pessoa está esperando agora. Quanto ela esperou vai para o registro.
+pub async fn esperando(id: &str) -> Result<Source, Falha> {
+    let (_f, t) = (Frente::nova(), Instant::now());
+    let r = audio_source(id).await;
+    if t.elapsed() > Duration::from_millis(50) || r.is_err() { crate::diz!("clique {id}: {} em {:.1} s", if r.is_ok() { "som" } else { "sem som" }, t.elapsed().as_secs_f64()); } else { crate::diz!("clique {id}: na hora"); }
+    r
+}
+pub async fn audio_source(id: &str) -> Result<Source, Falha> {
     if let Some(s) = ready(id) { return Ok(s); }
+    if let Some(f) = falhou(id) { return Err(f); }
     let lock = BUSY.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_default().clone();
     let r = {
         let _g = lock.lock().await;
-        match ready(id) { Some(s) => Ok(s), None => find_audio(root, id).await }
+        match (ready(id), falhou(id)) { (Some(s), _) => Ok(s), (_, Some(f)) => Err(f), _ => find_audio(id).await }
     };
     if let Some(m) = BUSY.lock().unwrap().as_mut() { m.remove(id); }
-    let s = r?;
-    SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), s.clone());
-    Ok(s)
+    match r {
+        Ok(s) => { perdoa(id); guarda(id, s.clone()); Ok(s) }
+        Err(f) => { crate::diz!("sem som {id}: {} ({})", f.motivo.nome(), f.texto); anota(id, &f); Err(f) }
+    }
 }
-/// "Tentar de novo" apertado pela pessoa: um pedido só, e no máximo um por minuto.
-pub async fn tentar(id: &str) -> Result<(), String> {
+/// "Tentar de novo" apertado pela pessoa. Se a conta está em pausa, vale no máximo uma vez por minuto.
+pub async fn tentar(id: &str) -> Result<(), Falha> {
     static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
-    if RECUSA.lock().unwrap().is_none() { return Ok(()); }
-    {
+    perdoa(id);
+    if fora() && crate::motor::parado().await.is_some_and(|f| f.motivo == Motivo::Recusa) {
         let mut u = ULTIMA.lock().unwrap();
-        if u.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { return Err("Ainda não. Espere um minuto para tentar de novo.".into()); }
+        if u.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { return Err(Falha::nova(Motivo::Recusa, "Ainda não. Espere um minuto para tentar de novo.")); }
         *u = Some(Instant::now());
+        crate::motor::solta();
     }
-    match from_client(id, "VISIONOS", true, false).await {
-        Ok(s) => { SRC.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.into(), s); *RECUSA.lock().unwrap() = None; Ok(()) }
-        Err(m) => { if e_recusa(&m) { recusou(); } Err("O YouTube ainda está recusando.".into()) }
-    }
+    let _f = Frente::nova();
+    audio_source(id).await.map(|_| ())
 }
-async fn find_audio(root: &Path, id: &str) -> Result<Source, String> {
+/// O motivo, quando a resposta veio do ajudante (em português) e não do motor.
+fn motivo_de(m: &str) -> Falha {
+    let l = m.to_lowercase();
+    let tem = |x: &[&str]| x.iter().any(|k| l.contains(k));
+    if e_recusa(m) { return Falha::nova(Motivo::SemConta, "O YouTube está pedindo login para mandar o som."); }
+    if tem(&["helper", "fetch", "econn", "enotfound", "eai_again", "timeout", "socket", "timed out"]) { return Falha::nova(Motivo::Rede, "Sem resposta do YouTube. Pode ser a internet."); }
+    if tem(&["indispon", "unavailable", "não está disponível", "privad", "private", "removid", "não existe"]) { return Falha::nova(Motivo::NaoExiste, "Essa não existe mais no YouTube"); }
+    Falha::nova(Motivo::Programa, "O YouTube não mandou o som desta música.")
+}
+async fn find_audio(id: &str) -> Result<Source, Falha> {
     let bad = { let mut l = SUSPECT.lock().unwrap(); let n = l.len(); l.retain(|x| x != id); l.len() != n };
-    let mut why: Option<String> = None; // o motivo do 1º caminho é o que vale mostrar
-    // conta com Premium: 256 kbps
-    let try_hq = NO_256.lock().unwrap().map_or(true, |t| t < Instant::now());
+    let conta = crate::motor::com_conta().await;
+    // conta com Premium: 256 kbps. Com a conta em pausa ou sem login, nem pergunta.
+    let try_hq = conta && NO_256.lock().unwrap().map_or(true, |t| t < Instant::now()) && crate::motor::parado().await.is_none_or(|f| f.motivo == Motivo::Programa);
     if try_hq {
-        match from_client(id, "YTMUSIC", true, true).await { Ok(s) => return Ok(s), Err(m) => {
-            eprintln!("256 kbps: {m}");
-            // conta fora do ar ou recusada: não insiste a cada música
+        match from_client(id, "YTMUSIC", true, true).await { Ok(s) => { crate::diz!("som 256 {id}: {} {} kbps", s.codec, s.bitrate); return Ok(s) } Err(m) => {
+            crate::diz!("256 kbps: {m}");
+            // conta fora do ar: não insiste a cada música
             let mut g = NO_256.lock().unwrap();
             if g.map_or(true, |t| t < Instant::now()) { *g = Some(Instant::now() + Duration::from_secs(600)); }
         } }
     }
-    // Igual às versões 4.0 a 5.0: sem conta, VISIONOS primeiro (entrega a música inteira, em Opus).
-    if !recusando(id) {
+    // Igual às versões 4.0 a 5.0: sem conta, VISIONOS primeiro (entrega a música inteira, em Opus). Só enquanto o YouTube não recusa.
+    let mut por: Option<Falha> = None; // o motivo do 1º caminho é o que vale mostrar
+    let recusava = recusando(id);
+    if !recusava {
         let mut robo = 0;
         for c in ["VISIONOS", "ANDROID_VR", "TV_SIMPLY"] {
             match from_client(id, c, bad || c != "VISIONOS", false).await {
-                Ok(s) => return Ok(s),
+                Ok(s) => { crate::diz!("som {c} {id}: {} {} kbps, sem conta", s.codec, s.bitrate); return Ok(s) }
                 Err(m) => {
-                    eprintln!("som {c}: {m}");
+                    crate::diz!("som {c}: {m}");
                     if e_recusa(&m) { robo += 1; }
-                    why.get_or_insert(m);
+                    por.get_or_insert_with(|| motivo_de(&m));
                 }
             }
-            // dois avisos de robô: nas próximas músicas nem pergunta, e tenta estes de novo mais tarde
-            if robo >= 2 { recusou(); break; }
+            if robo >= if conta { 1 } else { 2 } { break; }
+        }
+        // pediu login: nas próximas músicas nem pergunta sem conta, e testa de novo mais tarde
+        if robo > 0 { recusou(id, conta); }
+    }
+    // O som vem pela conta da pessoa. Se ela for recusada, para aqui: não existe outro disfarce.
+    match crate::motor::som(id).await {
+        Ok(s) => return Ok(s),
+        Err(f) if f.motivo != Motivo::SemConta => return Err(f),
+        Err(f) => {
+            // quem entrou pelo código, sem a janela
+            match from_client(id, "TV", true, false).await { Ok(s) => return Ok(s), Err(m) => crate::diz!("som TV: {m}") }
+            if fora() { return Err(f); }
+            // o YouTube voltou a mandar no meio desta busca: o teste já pode ter trazido o som, senão começa de novo
+            if recusava { return match ready(id) { Some(s) => Ok(s), None => Box::pin(find_audio(id)).await }; }
         }
     }
-    // Recusado: devolve na hora, e a tela toca pelo player oficial. O AAC do IOS vem cortado perto de 1 minuto, então não serve.
-    if RECUSA.lock().unwrap().is_some() { return Err(AVISO.into()); }
-    // o IOS só entra se o arquivo vier inteiro
-    match from_client(id, "IOS", true, false).await { Ok(s) => return Ok(s), Err(m) => { eprintln!("som IOS: {m}"); why.get_or_insert(m); } }
-    // músicas que pedem login
-    for c in ["YTMUSIC", "TV"] {
-        match from_client(id, c, true, false).await { Ok(s) => return Ok(s), Err(m) => eprintln!("som {c}: {m}") }
-    }
-    let rp = init(root).await?;
-    let p = rp.query().player_from_clients(id, &[ClientType::Desktop, ClientType::DesktopMusic, ClientType::Mobile, ClientType::Tv, ClientType::Ios]).await.map_err(|x| why.unwrap_or_else(|| e(x)))?;
-    let a = p.audio_streams.iter().max_by_key(|a| a.bitrate).ok_or("Nenhum formato de áudio disponível")?;
-    Ok(Source {
-        rate: 0, url: a.url.clone(), mime: a.mime.clone(), codec: format!("{:?}", a.codec), bitrate: a.average_bitrate.max(a.bitrate) / 1000,
-        itag: a.itag, size: a.size, loudness_db: a.loudness_db, channels: a.channels.unwrap_or(2), ua: rp.query().user_agent(p.client_type).to_string(),
-        expires: Instant::now() + Duration::from_secs(p.expires_in_seconds.max(120) as u64),
-    })
+    // sem conta e sem recusa: o IOS só entra se o arquivo vier inteiro
+    match from_client(id, "IOS", true, false).await { Ok(s) => return Ok(s), Err(m) => { crate::diz!("som IOS: {m}"); por.get_or_insert_with(|| motivo_de(&m)); } }
+    // Não tem outro caminho que entregue a música inteira: avisa logo, em vez de deixar a pessoa esperando.
+    Err(por.unwrap_or_else(|| Falha::nova(Motivo::Programa, "O YouTube não mandou o som desta música.")))
 }
 
 #[cfg(test)]
@@ -527,8 +635,17 @@ mod som {
     }
     #[test]
     fn reconhece_recusa() {
-        assert!(e_recusa("Faça login para confirmar que você não é um bot") && e_recusa(AVISO));
+        assert!(e_recusa("Faça login para confirmar que você não é um bot"));
         assert!(!e_recusa("Faixa indisponível") && !e_recusa("O YouTube não liberou o arquivo (IOS)"));
+    }
+    #[test]
+    fn motivo_do_ajudante() {
+        let m = |x: &str| motivo_de(x).motivo;
+        assert_eq!(m("Faça login para confirmar que você não é um bot"), Motivo::SemConta);
+        assert_eq!(m("helper indisponível: connection refused"), Motivo::Rede);
+        assert_eq!(m("Faixa indisponível"), Motivo::NaoExiste);
+        assert_eq!(m("This video is unavailable"), Motivo::NaoExiste);
+        assert_eq!(m("O YouTube não liberou o arquivo (IOS)"), Motivo::Programa);
     }
 }
 

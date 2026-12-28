@@ -51,7 +51,7 @@ export function initSala({ api, $, esc, ICON, toast, routes, view, player, audio
   function contar() {
     if (!dono()) return;
     const c = player.current;
-    post('/ponto', { track: c, prox: player.queue[player.index + 1], t: audio.currentTime || 0, tocando: !audio.paused && !audio.ended, vel: audio.playbackRate || 1 }).catch(() => {});
+    post('/ponto', { track: c, prox: player.espera && !player.espera.falhou ? player.daFila : player.queue[player.index + 1], t: audio.currentTime || 0, tocando: !audio.paused && !audio.ended, vel: audio.playbackRate || 1 }).catch(() => {});
   }
   for (const e of ['play', 'pause', 'playing', 'seeked']) audio.addEventListener(e, () => dono() && contar());
   const FEZ = { tocar: 'deu play', pausar: 'pausou', tempo: 'mudou o ponto da música', proxima: 'passou para a próxima', anterior: 'voltou uma música' };
@@ -76,25 +76,30 @@ export function initSala({ api, $, esc, ICON, toast, routes, view, player, audio
   let tocandoId = '';    // a música da sala que está carregada aqui
   let sozinho = false;   // pausou só para si
   let calado = 0;        // até quando os avisos do <audio> são obra nossa, e não da pessoa
+  let esperando = false; // o som que a sala pôs aqui ainda não chegou: nenhum aviso do <audio> é vontade da pessoa
   let folga = 0;         // até quando não corrigir (pedido a caminho, busca de ponto em andamento)
   let avanco = 0.25;     // quanto o player leva para começar depois de pular: ele aprende sozinho
   let pulou = null, atraso = 0;
-  const bruto = { load: player.load.bind(player), save: player.save.bind(player), savePos: player.savePos.bind(player), toggle: player.toggle.bind(player), next: player.next.bind(player), prev: player.prev.bind(player), addNext: player.addNext.bind(player), extendRadio: player.extendRadio.bind(player) };
+  let semSom = 0;        // o som desta música não veio aqui: até quando não insistir
+  let olhou = 0;         // quando voltou a insistir antes da hora, porque o YouTube parou de recusar
+  let adiantou = '';     // a próxima da sala, que já foi pedida
+  const bruto = { load: player.load.bind(player), poe: player.poe.bind(player), save: player.save.bind(player), savePos: player.savePos.bind(player), toggle: player.toggle.bind(player), next: player.next.bind(player), prev: player.prev.bind(player), addNext: player.addNext.bind(player), extendRadio: player.extendRadio.bind(player) };
   const alvo = () => { const e = st.estado; return e.tocando ? e.t + ((Date.now() - e.em) / 1000) * (e.vel || 1) : e.t; };
 
   function guardar() {
     bruto.save();
-    minha = { queue: player.queue, index: player.index, radioSeed: player.radioSeed, repeat: player.repeat, context: player.context, closed: player.closed, base: player.base, t: audio.currentTime || 0 };
+    minha = { queue: player.queue, index: player.index, radioSeed: player.radioSeed, repeat: player.repeat, context: player.context, closed: player.closed, base: player.base, t: player.espera ? 0 : audio.currentTime || 0 };
+    player.larga();
     tocandoId = ''; sozinho = false; pulou = null;
   }
   function devolver() {
     const m = minha;
-    minha = null; tocandoId = '';
+    minha = null; tocandoId = ''; esperando = false;
     audio.playbackRate = 1;
     if (!m) return;
     const { t, ...resto } = m;
     Object.assign(player, resto);
-    if (player.current) bruto.load(false, t); else { audio.pause(); }
+    if (player.daFila) bruto.poe(false, t); else { audio.pause(); }
   }
   function filaDaSala() {
     const e = st.estado;
@@ -106,9 +111,20 @@ export function initSala({ api, $, esc, ICON, toast, routes, view, player, audio
     calado = Date.now() + 3000;
     folga = Date.now() + 2500;
     pulou = null;
+    semSom = 0;
     filaDaSala();
-    bruto.load(e.tocando && !sozinho, Math.max(0, alvo() + (e.tocando ? 0.6 : 0)));
-    if (e.prox) setTimeout(() => convidado() && api('/source/' + e.prox.id).catch(() => {}), 5000);
+    busca(e.tocando && !sozinho, Math.max(0, alvo() + (e.tocando ? 0.1 : 0)));
+  }
+  function busca(toca, t) { esperando = true; bruto.poe(toca, t); }
+  /** O som começou a sair: acerta o ponto na hora, em vez de ir chegando aos poucos. */
+  function chegou() {
+    const e = st.estado;
+    esperando = false;
+    if (!e?.tocando || e.track?.id !== tocandoId) return;
+    const d = audio.currentTime - alvo(), longe = Math.abs(d) > 1;
+    if (Math.abs(d) < 0.1) return;
+    pular(alvo() + (longe ? avanco : 0.04));
+    if (longe) pulou = Date.now() + 2000;
   }
   function pular(t) { calado = Date.now() + 1500; folga = Date.now() + 2500; audio.currentTime = Math.max(0, t); }
   function acertar(novo = false) {
@@ -116,6 +132,8 @@ export function initSala({ api, $, esc, ICON, toast, routes, view, player, audio
     if (!convidado() || !e) return;
     if (!e.track) { if (tocandoId && !audio.paused) { calado = Date.now() + 1000; audio.pause(); } tocandoId = ''; return; }
     if (e.track.id !== tocandoId) return carregar();
+    // a próxima da sala já vem para este PC enquanto esta toca
+    if (e.prox && e.prox.id !== adiantou && !audio.paused && audio.readyState > 2) { adiantou = e.prox.id; api('/adiantar', { method: 'POST', body: { ids: [e.prox.id] } }).catch(() => {}); }
     if (sozinho) return;
     if (!e.tocando) {
       if (!audio.paused) { calado = Date.now() + 1000; audio.pause(); }
@@ -124,26 +142,33 @@ export function initSala({ api, $, esc, ICON, toast, routes, view, player, audio
       return;
     }
     const onde = alvo(), dur = audio.duration || e.track.duration || 0;
+    if (audio.error) {
+      if (Date.now() >= semSom) { semSom = Date.now() + 60000; return busca(true, onde); }
+      // pergunta só ao próprio Sonora: falhou por recusa e o YouTube parou de recusar? Então não espera o minuto acabar
+      if (conta % 3 === 0 && Date.now() > olhou + 15000) api('/som?id=' + encodeURIComponent(e.track.id)).then((r) => {
+        if (!r.recusando && ['semconta', 'recusa', 'login'].includes(r.motivo)) { olhou = Date.now(); semSom = 0; }
+      }).catch(() => {});
+      return;
+    }
     if (dur && onde > dur - 0.6) return; // acabou aqui também: a próxima vem do dono
     if (audio.paused) {
       if (Date.now() < folga && !novo) return;
       calado = Date.now() + 1500;
-      if (audio.error && !audio.oficial) return bruto.load(true, onde);
       if (Math.abs(audio.currentTime - onde) > 0.3) pular(onde + avanco);
       audio.play()?.catch?.(() => {});
       return;
     }
-    if (audio.seeking || (!audio.oficial && audio.readyState < 3)) return;
+    if (audio.seeking || audio.readyState < 3) return;
     const d = audio.currentTime - onde;
     // depois de pular, o que sobrou de erro ensina quanto o player demora
     if (pulou && Date.now() > pulou) { avanco = Math.max(0, Math.min(3, avanco - d * 0.7)); pulou = null; }
     atraso = Math.round(d * 1000);
     const base = e.vel || 1;
     if (Date.now() < folga && !(novo && Math.abs(d) > 1.5)) return;
-    if (audio.oficial ? Math.abs(d) > 0.3 : Math.abs(d) > 1) { if (!audio.oficial) audio.playbackRate = base; pular(onde + avanco); pulou = Date.now() + 2000; return; }
-    // no som direto a diferença some sem corte: a música anda um tiquinho mais rápido ou devagar
-    if (!audio.oficial) { const r = Math.abs(d) < 0.03 ? base : base * (1 - Math.max(-0.05, Math.min(0.05, d * 0.3))); if (Math.abs(audio.playbackRate - r) > 0.001) audio.playbackRate = r; }
-    else if (audio.playbackRate !== base) audio.playbackRate = base;
+    if (Math.abs(d) > 1) { audio.playbackRate = base; pular(onde + avanco); pulou = Date.now() + 2000; return; }
+    // a diferença some sem corte: a música anda um tiquinho mais rápido ou devagar
+    const r = Math.abs(d) < 0.03 ? base : base * (1 - Math.max(-0.05, Math.min(0.05, d * 0.3)));
+    if (Math.abs(audio.playbackRate - r) > 0.001) audio.playbackRate = r;
   }
   let conta = 0;
   setInterval(() => {
@@ -157,10 +182,10 @@ export function initSala({ api, $, esc, ICON, toast, routes, view, player, audio
 
   const pedir = (acao, mais = {}) => { folga = Date.now() + 1500; return post('/pedir', { acao, ...mais }).then(() => true, (e) => { toast(e.message); return false; }); };
   const soDono = () => toast(`Só ${st.dono} escolhe a música nesta sala`);
-  player.load = function (auto, at) {
-    if (!convidado()) return bruto.load(auto, at);
+  player.load = function (auto, at, segue) {
+    if (!convidado()) return bruto.load(auto, at, segue);
     // a pessoa escolheu uma música dela: vira um pedido para a sala
-    const t = player.current;
+    const t = player.daFila;
     filaDaSala();
     if (!t || t.id === tocandoId) return;
     if (st.livre) pedir('musica', { track: t }); else soDono();
@@ -177,13 +202,14 @@ export function initSala({ api, $, esc, ICON, toast, routes, view, player, audio
   player.extendRadio = async function () { if (!convidado()) return bruto.extendRadio(); };
   player.save = function () { if (!convidado()) bruto.save(); };
   player.savePos = function () { if (!convidado()) bruto.savePos(); };
-  audio.addEventListener('playing', () => { if (convidado()) { calado = Math.max(calado, Date.now() + 600); sozinho = false; } });
+  audio.addEventListener('playing', () => { if (convidado()) { if (esperando) chegou(); calado = Math.max(calado, Date.now() + 600); sozinho = false; } });
+  audio.addEventListener('canplay', () => { if (convidado() && esperando && audio.paused) { esperando = false; calado = Math.max(calado, Date.now() + 600); } });
   audio.addEventListener('pause', () => {
-    // teclado, timer ou o próprio quadro do YouTube pausaram aqui: vale só para esta pessoa
-    if (convidado() && Date.now() > calado && st.estado?.tocando && !audio.ended && (audio.duration || 1e9) - audio.currentTime > 2) sozinho = true;
+    // teclado ou timer pausaram aqui: vale só para esta pessoa. Som que falhou também avisa "pause", e não conta
+    if (convidado() && !esperando && !audio.error && Date.now() > calado && st.estado?.tocando && !audio.ended && (audio.duration || 1e9) - audio.currentTime > 2) sozinho = true;
   });
   audio.addEventListener('seeked', () => {
-    if (!convidado() || Date.now() < calado || sozinho) return;
+    if (!convidado() || esperando || Date.now() < calado || sozinho) return;
     if (st.livre) pedir('tempo', { t: audio.currentTime }); else { folga = 0; soDono(); }
   });
 

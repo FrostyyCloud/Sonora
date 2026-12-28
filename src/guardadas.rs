@@ -12,7 +12,7 @@ type S = St<Arc<State>>;
 struct Parte { file: fs::File, path: PathBuf, size: u64, itag: u32, tem: Vec<(u64, u64)>, info: Value, vez: u64 }
 static PARTES: Mutex<Option<HashMap<String, Parte>>> = Mutex::new(None);
 static LISTA: Mutex<Option<(PathBuf, Map<String, Value>)>> = Mutex::new(None);
-const ABERTAS: usize = 3; // atual, próxima e a que está saindo no crossfade
+const ABERTAS: usize = 5; // a de agora, a que está saindo no crossfade, e as que estão sendo adiantadas
 
 fn dir(root: &Path) -> PathBuf { root.join("guardadas") }
 fn com_lista<T>(root: &Path, f: impl FnOnce(&mut Map<String, Value>) -> (T, bool)) -> T {
@@ -26,7 +26,7 @@ fn com_lista<T>(root: &Path, f: impl FnOnce(&mut Map<String, Value>) -> (T, bool
     if mudou { write_json(&file, &Value::Object(m.clone()), true); }
     r
 }
-fn ligado(st: &State) -> bool { st.cfg.lock().unwrap()["keepSongs"] != json!(false) }
+pub fn ligado(st: &State) -> bool { st.cfg.lock().unwrap()["keepSongs"] != json!(false) }
 fn limite(st: &State) -> u64 { (st.cfg.lock().unwrap()["keepLimitGb"].as_f64().unwrap_or(5.0).clamp(0.5, 200.0) * 1e9) as u64 }
 
 /// Ao abrir: joga fora os pedaços que ficaram pela metade.
@@ -48,6 +48,9 @@ pub fn pega(st: &State, id: &str, tocou: bool) -> Option<Value> {
 pub fn no_pc(st: &State, id: &str) -> Option<Value> {
     crate::downloads::local_file(st, id).or_else(|| pega(st, id, false))
 }
+
+/// O arquivo desta música ainda está chegando?
+pub fn chegando(id: &str) -> bool { PARTES.lock().unwrap().as_ref().is_some_and(|p| p.contains_key(id)) }
 
 fn junta(tem: &mut Vec<(u64, u64)>, a: u64, b: u64) {
     tem.push((a, b));
@@ -97,8 +100,27 @@ pub fn trecho(st: &State, id: &str, src: &Source, pos: u64, dados: &[u8]) {
     let mut d = p.info;
     d["file"] = json!(file.to_string_lossy());
     d["usada"] = json!(now_ms());
+    let sem_volume = d["loudnessDb"].is_null();
     com_lista(&st.root, |m| { m.insert(id.to_string(), d); ((), true) });
     aparar(st, id);
+    if sem_volume { mede_volume(st.root.clone(), id.to_string(), file); }
+}
+/// Pela conta o YouTube não diz o volume da música. O ffmpeg mede, e assim todas tocam na mesma altura.
+fn mede_volume(root: PathBuf, id: String, file: PathBuf) {
+    tokio::spawn(async move {
+        let mut c = tokio::process::Command::new(crate::downloads::ffmpeg_path());
+        c.args(["-hide_banner", "-nostats", "-i"]).arg(&file).args(["-map", "0:a:0", "-af", "ebur128=framelog=verbose", "-f", "null", "-"]);
+        #[cfg(windows)]
+        c.creation_flags(0x0800_0000 | 0x0000_4000); // sem janela, prioridade abaixo do normal
+        let Ok(o) = c.output().await else { return };
+        let Some(db) = volume(&String::from_utf8_lossy(&o.stderr)) else { return };
+        com_lista(&root, |m| { if let Some(d) = m.get_mut(&id) { d["loudnessDb"] = json!(db); } ((), true) });
+    });
+}
+/// O resumo do ffmpeg traz "I: -9.3 LUFS". O YouTube conta a partir de -14.
+fn volume(saida: &str) -> Option<f64> {
+    let i: f64 = saida.lines().rev().find_map(|l| l.trim().strip_prefix("I:")?.trim().strip_suffix("LUFS")?.trim().parse().ok())?;
+    (i > -60.0).then(|| ((i + 14.0) * 10.0).round() / 10.0)
 }
 /// Passou do limite: sai a que não toca há mais tempo. A que acabou de chegar fica.
 fn aparar(st: &State, fica: &str) {
@@ -163,6 +185,13 @@ mod testes {
         assert_eq!(t, [(0, 30)]);
         junta(&mut t, 2, 4);
         assert_eq!(t, [(0, 30)]);
+    }
+    #[test]
+    fn le_o_volume_do_ffmpeg() {
+        let s = "[Parsed_ebur128_0 @ 0] Summary:\n\n  Integrated loudness:\n    I:          -8.7 LUFS\n    Threshold: -19.0 LUFS\n\n  Loudness range:\n    LRA:         5.1 LU\n";
+        assert_eq!(volume(s), Some(5.3));
+        assert_eq!(volume("I: -70.0 LUFS"), None, "silêncio não conta");
+        assert_eq!(volume("nada"), None);
     }
     #[test]
     fn limite_tira_a_menos_usada() {

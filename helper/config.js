@@ -7,12 +7,11 @@ export const DIR = process.env.SONORA_HELPER_DIR || process.cwd();
 fs.mkdirSync(DIR, { recursive: true });
 const FILE = path.join(DIR, 'youtube-login.bin');
 
-function dpapi(mode, input) {
-  const script = mode === 'protect'
-    ? '$s = [Console]::In.ReadToEnd(); ConvertTo-SecureString -String $s -AsPlainText -Force | ConvertFrom-SecureString'
-    : '$s = [Console]::In.ReadToEnd().Trim(); $ss = ConvertTo-SecureString -String $s; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss))';
-  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { input, encoding: 'utf8', windowsHide: true }).trim();
-}
+const SCRIPT = (mode) => mode === 'protect'
+  ? '$s = [Console]::In.ReadToEnd(); ConvertTo-SecureString -String $s -AsPlainText -Force | ConvertFrom-SecureString'
+  : '$s = [Console]::In.ReadToEnd().Trim(); $ss = ConvertTo-SecureString -String $s; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss))';
+const PS = (mode) => ['-NoProfile', '-NonInteractive', '-Command', SCRIPT(mode)];
+const dpapi = (mode, input) => execFileSync('powershell.exe', PS(mode), { input, encoding: 'utf8', windowsHide: true }).trim();
 
 export const state = { creds: null, cookie: '' };
 try {

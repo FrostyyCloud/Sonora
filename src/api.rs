@@ -150,6 +150,7 @@ async fn accounts_switch(St(st): S, Json(b): Json<Value>) -> R {
     // reinicia o app já com a outra conta
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        crate::motor::fechar();
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::process::Command::new(exe).spawn();
         }
@@ -559,9 +560,29 @@ async fn yt_upnext(St(st): S, P(id): P<String>) -> R {
 async fn yt_resolve(St(st): S, Query(q): Q) -> R {
     yr(crate::yt::resolve_link(&st.root, &qs(&q, "url")).await)
 }
-async fn yt_tentar(P(id): P<String>) -> R {
-    crate::yt::tentar(&id).await.map_err(ApiErr)?;
-    ok(json!({ "ok": true }))
+/// O som está vindo? E o que houve com esta música? A tela pergunta só quando falta som.
+async fn yt_som(Query(q): Q) -> R { Ok(Json(crate::yt::estado(&qs(&q, "id")).await)) }
+fn sem_som(f: crate::motor::Falha) -> Response { (StatusCode::BAD_GATEWAY, Json(json!({ "error": f.texto, "motivo": f.motivo.nome() }))).into_response() }
+async fn yt_tentar(P(id): P<String>) -> Response {
+    match crate::yt::tentar(&id).await { Ok(()) => Json(json!({ "ok": true })).into_response(), Err(f) => sem_som(f) }
+}
+/// Deixa a música pronta para tocar. A tela só troca de música quando isto responde; se ela desistir, a busca para.
+async fn yt_preparar(St(st): S, P(id): P<String>) -> Response {
+    let no_pc = crate::guardadas::no_pc(&st, &id).is_some();
+    if !no_pc { if let Err(f) = crate::yt::esperando(&id).await { return sem_som(f); } }
+    Json(json!({ "ok": true, "noPc": no_pc })).into_response()
+}
+/// Sem nenhum byte por 10 s, corta: o navegador pede de novo do mesmo ponto, em vez de ficar mudo.
+fn com_prazo(r: reqwest::Response) -> impl futures::Stream<Item = std::io::Result<bytes::Bytes>> {
+    futures::stream::unfold(Some(r), |r| async move {
+        let mut r = r?;
+        match tokio::time::timeout(std::time::Duration::from_secs(10), r.chunk()).await {
+            Ok(Ok(Some(b))) => Some((Ok(b), Some(r))),
+            Ok(Ok(None)) => None,
+            Ok(Err(e)) => Some((Err(std::io::Error::other(e)), None)),
+            Err(_) => { crate::diz!("o som parou por 10 s: a tela pede de novo do mesmo ponto"); Some((Err(std::io::ErrorKind::TimedOut.into()), None)) }
+        }
+    })
 }
 async fn yt_source(St(st): S, P(id): P<String>) -> R {
     if let Some(d) = downloads::local_file(&st, &id) {
@@ -571,7 +592,7 @@ async fn yt_source(St(st): S, P(id): P<String>) -> R {
     if let Some(d) = crate::guardadas::pega(&st, &id, false) {
         return ok(json!({ "local": true, "guardada": true, "codec": d["codec"], "bitrate": d["bitrate"], "format": d["format"], "size": d["size"], "loudnessDb": d["loudnessDb"], "sampleRate": d["sampleRate"], "channels": d["channels"], "mime": d["mime"], "itag": d["itag"] }));
     }
-    let s = crate::yt::audio_source(&st.root, &id).await.map_err(ApiErr)?;
+    let s = crate::yt::audio_source(&id).await.map_err(|f| ApiErr(f.texto))?;
     ok(json!({
         "local": false, "codec": s.codec, "bitrate": s.bitrate, "itag": s.itag, "loudnessDb": s.loudness_db,
         "sampleRate": s.rate, "mime": s.mime, "client": "rust", "channels": s.channels, "size": s.size,
@@ -585,10 +606,8 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
         return downloads::serve_local(&d, headers.get(header::RANGE).and_then(|v| v.to_str().ok())).await;
     }
     for attempt in 0..2 {
-        let src = match crate::yt::audio_source(&st.root, &id).await {
-            Ok(s) => s,
-            Err(m) => return (StatusCode::BAD_GATEWAY, Json(json!({ "error": m }))).into_response(),
-        };
+        let achada = if crate::yt::pronta(&id) { crate::yt::audio_source(&id).await } else { crate::yt::esperando(&id).await };
+        let src = match achada { Ok(s) => s, Err(f) => return sem_som(f) };
         // o YouTube estrangula pedidos sem fim: pedimos no máximo 4 MB por vez
         let rng = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("bytes=0-");
         let (a, b) = rng.trim_start_matches("bytes=").split_once('-').unwrap_or(("0", ""));
@@ -604,11 +623,12 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
         let up = match client.get(&src.url).header("User-Agent", &src.ua).header("Range", format!("bytes={start}-{end}")).send().await {
             Ok(u) => u,
             Err(_) if attempt == 0 => { crate::yt::forget(&id); continue; }
-            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+            Err(_) => return caiu(&id),
         };
         eprintln!("stream {id} bytes={start}-{end} client={} -> {}", src.ua.split('/').next().unwrap_or(""), up.status());
+        if !up.status().is_success() { crate::diz!("stream {id} em {start}: {}", up.status().as_u16()); }
         if matches!(up.status().as_u16(), 403 | 410) && attempt == 0 { crate::yt::forget(&id); continue; }
-        if !up.status().is_success() { return StatusCode::BAD_GATEWAY.into_response(); }
+        if !up.status().is_success() { crate::yt::forget(&id); return caiu(&id); }
         let len = up.content_length().unwrap_or(0);
         let total = if fim > 0 { fim.to_string() } else { "*".into() };
         let mime = src.mime.split(';').next().unwrap_or("audio/mp4").to_string();
@@ -618,13 +638,19 @@ async fn yt_stream(St(st): S, P(id): P<String>, headers: HeaderMap) -> Response 
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CONTENT_LENGTH, len)
             .header(header::CONTENT_RANGE, format!("bytes {start}-{}/{total}", start + len.saturating_sub(1)))
-            .body(Body::from_stream(futures::TryStreamExt::inspect_ok(up.bytes_stream(), {
+            .body(Body::from_stream(futures::TryStreamExt::inspect_ok(com_prazo(up), {
                 let (st, id, mut pos) = (st.clone(), id.clone(), start);
                 move |b| { crate::guardadas::trecho(&st, &id, &src, pos, b); pos += b.len() as u64; }
             })))
             .unwrap();
     }
-    StatusCode::BAD_GATEWAY.into_response()
+    caiu(&id)
+}
+/// O endereço do som morreu e o novo também não serviu: a tela tenta de novo do mesmo ponto.
+fn caiu(id: &str) -> Response {
+    let f = crate::motor::Falha::nova(crate::motor::Motivo::Rede, "Sem resposta do YouTube. Pode ser a internet.");
+    crate::yt::anota(id, &f);
+    sem_som(f)
 }
 pub fn capa_conhecida(u: &str) -> bool {
     u.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|h| IMG_HOSTS.iter().any(|d| h == *d || h.ends_with(&format!(".{d}"))))
@@ -747,7 +773,11 @@ pub fn router(st: Arc<State>) -> Router {
         .route("/api/guardadas", get(crate::guardadas::lista))
         .route("/api/guardadas/limpar", post(crate::guardadas::limpar))
         .route("/api/guardadas/limite", post(crate::guardadas::ajustar))
+        .route("/api/som", get(yt_som))
         .route("/api/tentar/{id}", post(yt_tentar))
+        .route("/api/preparar/{id}", post(yt_preparar))
+        .route("/api/adiantar", post(crate::adiantar::pedir))
+        .route("/api/palpite", post(crate::palpite::pedir))
         .route("/api/downloads", get(downloads::list).post(downloads::enqueue))
         .route("/api/downloads/open-folder", post(downloads::open_folder))
         .route("/api/downloads/{id}", delete(downloads::remove))

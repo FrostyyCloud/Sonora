@@ -475,8 +475,8 @@ async fn part(id: &str) -> Option<Vec<u8>> {
     r.bytes().await.ok().map(|b| b.to_vec())
 }
 /// Bytes do som de uma música que não está baixada (do mesmo jeito que o player toca).
-async fn sound(st: &State, id: &str) -> Option<Vec<u8>> {
-    let src = match crate::yt::audio_source(&st.root, id).await { Ok(s) => s, Err(_) if crate::yt::recusando(id) => return None, Err(_) => return part(id).await };
+async fn sound(id: &str) -> Option<Vec<u8>> {
+    let src = match crate::yt::audio_source(id).await { Ok(s) => s, Err(_) if crate::yt::recusando(id) => return None, Err(_) => return part(id).await };
     if src.size > 24_000_000 { return None; }
     let mut out: Vec<u8> = vec![];
     loop {
@@ -499,9 +499,11 @@ pub async fn sync(St(st): S, P(id): P<String>) -> R {
     let mut repo = load(&st, &id);
     let done = |repo: &Value| { let ch = s(repo, "chosen"); let d = if ch == "custom" { &repo["custom"] } else { &repo["cache"][&ch] }; if ch.is_empty() { Value::Null } else { pack(&id, repo, &ch, d) } };
     if done(&repo)["check"] != true { return Ok(Json(done(&repo))); }
+    // o arquivo está chegando para o player: espera ele, em vez de baixar a mesma música duas vezes
+    for _ in 0..25 { if !crate::guardadas::chegando(&id) { break; } tokio::time::sleep(Duration::from_millis(400)).await; }
     let file = crate::guardadas::no_pc(&st, &id).map(|d| s(&d, "file"));
-    let whole = file.is_some() || crate::yt::audio_source(&st.root, &id).await.is_ok();
-    let bytes = if file.is_some() { vec![] } else { sound(&st, &id).await.ok_or_else(|| ApiErr("Não deu para ouvir a música agora.".into()))? };
+    let whole = file.is_some() || crate::yt::audio_source(&id).await.is_ok();
+    let bytes = if file.is_some() { vec![] } else { sound(&id).await.ok_or_else(|| ApiErr("Não deu para ouvir a música agora.".into()))? };
     let heard = tokio::task::spawn_blocking(move || {
         let pcm = crate::sincronia::decode(&crate::downloads::ffmpeg_path(), file.as_deref(), bytes)?;
         Some((crate::sincronia::seconds(&pcm), crate::sincronia::voice(&pcm)))

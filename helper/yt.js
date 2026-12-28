@@ -3,6 +3,7 @@ import vm from 'node:vm';
 import { Innertube, Platform, UniversalCache } from 'youtubei.js';
 import { loadConfig, state, persist } from './config.js';
 import { nodeFetch } from './nodefetch.js';
+import { comLogin } from './login.js';
 
 // A biblioteca precisa de um avaliador de JS para decifrar as URLs de áudio.
 // Rodamos o script do player num contexto isolado do Node (vm), com timeout.
@@ -17,7 +18,7 @@ export async function getYT() {
   if (!creating) {
     creating = (async () => {
       const cfg = loadConfig();
-      const opts = { lang: 'pt', location: 'BR', cache: new UniversalCache(false), generate_session_locally: false, fetch: nodeFetch };
+      const opts = { lang: 'pt', location: 'BR', cache: new UniversalCache(false), generate_session_locally: false, fetch: comLogin };
       if (cfg.cookie) opts.cookie = cfg.cookie;
       yt = await Innertube.create(opts);
       yt.session.on('update-credentials', ({ credentials }) => { state.creds = credentials; persist(); });
@@ -408,7 +409,7 @@ export async function resolveLink(raw) {
 /** Lista os arquivos de som de uma música, com o link pronto. Quem escolhe e testa é o Rust (src/yt.rs). */
 export async function formats(videoId, client) {
   // YTMUSIC e TV usam a conta da pessoa; os outros vão sem login.
-  const own = client === 'YTMUSIC' ? !!state.cookie : client === 'TV' ? !!state.creds : null;
+  const own = client === 'YTMUSIC' ? !!state.cookie : client === 'TV' ? !!(state.creds || state.cookie) : null;
   if (own === false) throw new Error('Sem conta conectada');
   const yt = own ? await getYT() : await getPlayYT();
   const info = await yt.getBasicInfo(videoId, { client });

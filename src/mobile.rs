@@ -94,7 +94,7 @@ fn allowed(method: &Method, path: &str) -> bool {
     if method == Method::GET || method == Method::HEAD {
         return true;
     }
-    ["/api/history", "/api/favorites", "/api/saved", "/api/my-playlists", "/api/my-playlists-import", "/api/radios", "/api/smart", "/api/lyrics", "/api/log"]
+    ["/api/history", "/api/favorites", "/api/saved", "/api/my-playlists", "/api/my-playlists-import", "/api/radios", "/api/smart", "/api/lyrics", "/api/log", "/api/preparar", "/api/adiantar", "/api/tentar"]
         .iter()
         .any(|p| under(p))
 }

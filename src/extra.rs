@@ -269,7 +269,7 @@ pub async fn backup_post(St(st): S, Json(d): Json<Value>) -> R {
 // ---------- conta do YouTube (via helper) e registro ----------
 pub async fn account_info() -> R {
     let mut a = crate::helper::get("/account").await.unwrap_or(json!({ "loggedIn": false }));
-    a["expired"] = json!(a["loggedIn"] == true && REFUSED.load(std::sync::atomic::Ordering::SeqCst));
+    a["expired"] = json!(a["loggedIn"] == true && (crate::motor::login_caiu() || login_recusado()));
     Ok(Json(a))
 }
 pub async fn yt_pl_add(P((id, vid)): P<(String, String)>) -> R {
@@ -297,6 +297,7 @@ pub async fn yt_pl_hide(St(st): S, Json(b): Json<Value>) -> R {
 }
 /// O YouTube recusou o login guardado (venceu ou foi encerrado): a tela pede para entrar de novo.
 static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn login_recusado() -> bool { REFUSED.load(std::sync::atomic::Ordering::SeqCst) }
 /// Só vale como recusado com os dois sinais: biblioteca negada (401) e conta sem nome. Um só pode ser falha passageira.
 fn refused(lib: &Value, acc: &Value) -> bool {
     lib["loggedIn"] == true && acc["loggedIn"] == true && s(acc, "name").is_empty()
@@ -306,6 +307,7 @@ fn refused(lib: &Value, acc: &Value) -> bool {
 pub async fn library_yt(St(st): S) -> R {
     let cache = st.dir.join("library-cache.json");
     let mut v = crate::helper::get("/library").await.unwrap_or(json!({ "loggedIn": false, "sections": [], "failed": true }));
+    tokio::spawn(crate::motor::guarda_login());
     let has = |v: &Value| v["sections"].as_array().map_or(false, |a| a.iter().any(|s| s["items"].as_array().map_or(false, |i| !i.is_empty())));
     if has(&v) {
         write_json(&cache, &v, false);
@@ -316,6 +318,7 @@ pub async fn library_yt(St(st): S) -> R {
         v["expired"] = json!(no);
     }
     REFUSED.store(v["expired"] == true, std::sync::atomic::Ordering::SeqCst);
+    if v["expired"] == true && crate::contas::volta_sozinho().await { v["expired"] = json!(false); }
     // também com a lista antiga: as playlists públicas abrem mesmo com o login recusado
     if has(&v) { crate::api::keep_library(st.clone(), &v); }
     let hidden = list(&st, "ocultas.json");
@@ -338,14 +341,25 @@ pub async fn account_cookie(Json(b): Json<Value>) -> R {
 }
 /// Entra com o cookie. Se o YouTube não aceitar, o login que já existia continua valendo.
 pub async fn use_cookie(cookie: &str) -> Result<Value, String> {
+    let info = aceita(cookie).await?;
+    crate::yt::clear_cache();
+    Ok(info)
+}
+/// A mesma conta com o login novo: nada do que já foi achado se perde, e uma pausa pedida pelo YouTube continua valendo.
+pub async fn renova_cookie(cookie: &str) -> Result<Value, String> {
+    let info = aceita(cookie).await?;
+    crate::motor::login_voltou();
+    Ok(info)
+}
+async fn aceita(cookie: &str) -> Result<Value, String> {
     let info = crate::helper::post("/auth/cookie", &json!({ "cookie": cookie })).await?;
     if info["loggedIn"] != true { return Err("O YouTube não aceitou esse login. Tente de novo.".into()); }
     REFUSED.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::yt::clear_cache();
     Ok(info)
 }
 pub async fn account_logout() -> R {
     crate::helper::get("/auth/logout").await.map_err(ApiErr)?;
+    crate::contas::esquece();
     crate::yt::clear_cache();
     Ok(Json(json!({ "ok": true })))
 }

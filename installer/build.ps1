@@ -1,5 +1,5 @@
 ﻿# Monta o instalador do Sonora em Rust (SonoraSetup.exe) com o IExpress do Windows.
-# Pasta do app: Sonora.exe (Rust + Tauri) + ffmpeg.exe + node\node.exe + helper\ (youtubei.js).
+# Pasta do app: Sonora.exe (Rust + Tauri) + ffmpeg.exe + node\node.exe + helper\ (youtubei.js) + yt-dlp\ (busca o som pela conta).
 # Uso:  powershell -ExecutionPolicy Bypass -File installer\build.ps1   (depois de: cargo build --release)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -28,9 +28,17 @@ $node = (Get-Command node).Source
 Copy-Item $node (Join-Path $stage 'node\node.exe')
 $helper = Join-Path $stage 'helper'
 New-Item -ItemType Directory -Force $helper | Out-Null
-foreach ($f in 'helper.mjs', 'yt.js', 'nodefetch.js', 'config.js', 'logger.js', 'package.json') { Copy-Item (Join-Path $proj "helper\$f") $helper }
+foreach ($f in 'helper.mjs', 'yt.js', 'nodefetch.js', 'login.js', 'config.js', 'logger.js', 'package.json') { Copy-Item (Join-Path $proj "helper\$f") $helper }
 Copy-Item (Join-Path $proj 'helper\node_modules') (Join-Path $helper 'node_modules') -Recurse
 Copy-Item (Join-Path $proj 'installer\uninstall.ps1') $stage
+# yt-dlp oficial, sem mudança nenhuma: yt-dlp_win.zip do GitHub deles, conferido pelo SHA2-256SUMS e aberto em yt-dlp\ com a versão em versao.txt
+$yt = Join-Path $proj 'yt-dlp'
+$ytVer = if (Test-Path (Join-Path $yt 'versao.txt')) { ([IO.File]::ReadAllText((Join-Path $yt 'versao.txt'))).Trim() } else { '' }
+if (-not $ytVer -or -not (Test-Path (Join-Path $yt 'yt-dlp.exe'))) { throw 'Falta a pasta yt-dlp\ com yt-dlp.exe e versao.txt.' }
+Copy-Item $yt (Join-Path $stage 'yt-dlp') -Recurse
+$lic = "yt-dlp $ytVer`r`nPrograma livre, feito pela equipe do yt-dlp. O Sonora leva o pacote oficial do Windows, sem mudar nada.`r`nLicença deste pacote: GPL versão 3 ou posterior (texto em LICENSE.txt, na pasta do Sonora).`r`nPeças de outros autores: _internal\THIRD_PARTY_LICENSES.txt`r`nCódigo-fonte: https://github.com/yt-dlp/yt-dlp/tree/$ytVer`r`n"
+[IO.File]::WriteAllText((Join-Path $stage 'yt-dlp\LICENCA.txt'), $lic, (New-Object System.Text.UTF8Encoding $true))
+Copy-Item (Join-Path $proj 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Copy-Item $ico (Join-Path $stage 'sonora.ico')
 "app montado: $([math]::Round((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB"
 
